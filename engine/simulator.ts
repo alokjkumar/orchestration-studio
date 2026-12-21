@@ -1,0 +1,459 @@
+/**
+ * The simulation engine. `simulate` is pure and deterministic: it performs
+ * no I/O, reads no clock and uses no randomness. Every run gets its own copy
+ * of state, and the caller's definition and scenario are never mutated.
+ */
+import {
+  DEFAULT_MAX_STEPS,
+  ScenarioRunSchema,
+  findForbiddenKeys,
+  formatZodIssues,
+  matchesInputType,
+  validateSystem,
+} from "./schema";
+import type {
+  ActionName,
+  ComponentRef,
+  ErrorCode,
+  JsonObject,
+  JsonValue,
+  Node,
+  NodeOfType,
+  Operand,
+  Operator,
+  Primitive,
+  RecordedStateChange,
+  ResolvedInput,
+  ScenarioExpectation,
+  SimulateOptions,
+  SimulationError,
+  SimulationResult,
+  State,
+  StateChange,
+  SystemDefinition,
+  TraceEntry,
+  ValidationIssue,
+  ValueSource,
+} from "./types";
+
+// ---------------------------------------------------------------------------
+// Supported actions. Arity is declared (and validated) in schema.ts.
+// ---------------------------------------------------------------------------
+
+const ACTION_IMPLEMENTATIONS: Record<ActionName, (args: number[]) => number> = {
+  add: ([a, b]) => a! + b!,
+  subtract: ([a, b]) => a! - b!,
+};
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate and execute a system definition against one scenario.
+ *
+ * @param definition raw system definition (e.g. parsed system.json)
+ * @param scenario   { input?, mocks? } – mocks are keyed by operation id and
+ *                   replace that operation's default response for this run
+ */
+export function simulate(definition: unknown, scenario: unknown = {}, options: SimulateOptions = {}): SimulationResult {
+  const validation = validateSystem(definition);
+  if (!validation.ok) {
+    return failure(null, [], {
+      code: "INVALID_DEFINITION",
+      message: "The system definition is invalid.",
+      issues: validation.errors,
+    });
+  }
+  const { system, warnings } = validation;
+
+  const run = parseScenario(system, scenario);
+  if (!run.ok) return failure(system.id, warnings, run.error);
+
+  const input = resolveInput(system, run.input);
+  if (!input.ok) return failure(system.id, warnings, input.error);
+
+  return execute(system, input.value, run.mocks, options.maxSteps ?? system.maxSteps ?? DEFAULT_MAX_STEPS, warnings);
+}
+
+// ---------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------
+
+/** Thrown inside the run loop; converted to an error result. */
+class RunError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+interface Context {
+  system: SystemDefinition;
+  input: ResolvedInput;
+  state: State;
+  /** Latest response per operation id, for this run only. */
+  responses: Map<string, JsonObject>;
+  mocks: Record<string, JsonObject>;
+  components: Map<string, ComponentRef>;
+}
+
+function execute(
+  system: SystemDefinition,
+  input: ResolvedInput,
+  mocks: Record<string, JsonObject>,
+  maxSteps: number,
+  warnings: SimulationResult["warnings"],
+): SimulationResult {
+  const ctx: Context = {
+    system,
+    input,
+    state: structuredClone(system.initialState),
+    responses: new Map(),
+    mocks,
+    components: new Map(system.components.map((c) => [c.id, { id: c.id, label: c.label }])),
+  };
+  const nodes = new Map(system.nodes.map((n) => [n.id, n]));
+  const trace: TraceEntry[] = [];
+  const stateChanges: RecordedStateChange[] = [];
+  const base = { systemId: system.id, input, trace, stateChanges, warnings };
+
+  // Validation guarantees exactly one trigger and that every transition target exists.
+  let node: Node = system.nodes.find((n) => n.type === "trigger")!;
+  let step = 0;
+
+  try {
+    for (;;) {
+      if (step >= maxSteps) {
+        throw new RunError(
+          "STEP_LIMIT_EXCEEDED",
+          `Execution exceeded the step limit of ${maxSteps} steps before reaching an outcome (next node: "${node.id}").`,
+        );
+      }
+      step += 1;
+      const entry = executeNode(node, ctx, step);
+      trace.push(entry);
+      for (const change of entry.stateChanges) stateChanges.push({ step, nodeId: node.id, ...change });
+
+      if (entry.nodeType === "outcome") {
+        return {
+          ...base,
+          status: "completed",
+          outcome: { nodeId: node.id, label: node.label, result: entry.result, reason: entry.reason },
+          finalState: structuredClone(ctx.state),
+          steps: step,
+        };
+      }
+      node = nodes.get(entry.transition!.to)!;
+    }
+  } catch (err) {
+    if (!(err instanceof RunError)) throw err;
+    return {
+      ...base,
+      status: "error",
+      error: { code: err.code, message: err.message, nodeId: node.id },
+      finalState: structuredClone(ctx.state),
+      steps: step,
+    };
+  }
+}
+
+function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
+  const common = {
+    step,
+    nodeId: node.id,
+    label: node.label,
+    component: node.component ? ctx.components.get(node.component)! : null,
+  };
+
+  switch (node.type) {
+    case "trigger":
+      return { ...common, nodeType: "trigger", stateChanges: [], transition: { via: "next", to: node.next } };
+
+    case "service":
+      return { ...common, ...executeService(node, ctx), stateChanges: [], transition: { via: "next", to: node.next } };
+
+    case "decision": {
+      const left = resolveOperand(node.condition.left, ctx);
+      const right = resolveOperand(node.condition.right, ctx);
+      const result = compare(node.condition.op, left.value, right.value);
+      return {
+        ...common,
+        nodeType: "decision",
+        left,
+        op: node.condition.op,
+        right,
+        result,
+        stateChanges: [],
+        transition: result ? { via: "onTrue", to: node.onTrue } : { via: "onFalse", to: node.onFalse },
+      };
+    }
+
+    case "action": {
+      const args = node.args.map((source) => resolveOperand(source, ctx));
+      const numbers = args.map((arg, i) => {
+        if (!Number.isSafeInteger(arg.value)) {
+          throw new RunError(
+            "TYPE_MISMATCH",
+            `Action "${node.action}" argument ${i + 1} (${describeOperand(arg)}) must be a safe integer.`,
+          );
+        }
+        return arg.value as number;
+      });
+      const result = ACTION_IMPLEMENTATIONS[node.action](numbers);
+      if (!Number.isSafeInteger(result)) {
+        throw new RunError(
+          "UNSAFE_ARITHMETIC",
+          `Action "${node.action}" produced ${result}, which is outside the safe integer range.`,
+        );
+      }
+      const stateChanges = writeState(ctx, { [node.assignTo]: result });
+      return {
+        ...common,
+        nodeType: "action",
+        action: node.action,
+        args,
+        result,
+        assignTo: node.assignTo,
+        stateChanges,
+        transition: { via: "next", to: node.next },
+      };
+    }
+
+    case "stateUpdate": {
+      // Resolve everything before writing so a failure leaves state untouched.
+      const values: State = {};
+      for (const [key, source] of Object.entries(node.set)) {
+        const { value } = resolveOperand(source, ctx);
+        if (Array.isArray(value)) throw new RunError("TYPE_MISMATCH", `Cannot assign an array to state key "${key}".`);
+        values[key] = value;
+      }
+      return {
+        ...common,
+        nodeType: "stateUpdate",
+        stateChanges: writeState(ctx, values),
+        transition: { via: "next", to: node.next },
+      };
+    }
+
+    case "outcome": {
+      let reason: string | null = null;
+      if (node.reason) {
+        const operand = resolveOperand(node.reason, ctx);
+        if (operand.value !== null && typeof operand.value !== "string") {
+          throw new RunError("TYPE_MISMATCH", `Outcome reason (${describeOperand(operand)}) must be a string or null.`);
+        }
+        reason = operand.value;
+      }
+      return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
+    }
+  }
+}
+
+function executeService(node: NodeOfType<"service">, ctx: Context) {
+  const operation = ctx.system.operations.find((o) => o.id === node.operation)!;
+  const fromScenario = Object.hasOwn(ctx.mocks, operation.id);
+  const response = structuredClone(fromScenario ? ctx.mocks[operation.id]! : (operation.response as JsonObject));
+  ctx.responses.set(operation.id, response);
+  return {
+    nodeType: "service" as const,
+    target: ctx.components.get(node.target)!,
+    operation: { id: operation.id, label: operation.label },
+    response: structuredClone(response),
+    responseSource: fromScenario ? ("scenario" as const) : ("default" as const),
+  };
+}
+
+function writeState(ctx: Context, values: State): StateChange[] {
+  return Object.entries(values).map(([key, after]) => {
+    const before = ctx.state[key]!;
+    ctx.state[key] = after;
+    return { key, before, after };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Values, references and comparisons
+// ---------------------------------------------------------------------------
+
+function resolveOperand(source: ValueSource | { value: Primitive[] }, ctx: Context): Operand {
+  if ("value" in source) return { value: source.value };
+  return { ref: source.ref, value: resolveReference(source.ref, ctx) };
+}
+
+/** Resolve "<scope>.<path>" to a primitive, following own properties only. */
+function resolveReference(ref: string, ctx: Context): Primitive {
+  const [scope, ...path] = ref.split(".");
+  let current: JsonValue | undefined;
+  let rest: string[];
+
+  if (scope === "responses") {
+    const [operationId, ...inner] = path;
+    current = ctx.responses.get(operationId!);
+    if (current === undefined) {
+      throw new RunError(
+        "INVALID_REFERENCE",
+        `Reference "${ref}": operation "${operationId}" has not been called earlier in this execution.`,
+      );
+    }
+    rest = inner;
+  } else {
+    current = scope === "input" ? ctx.input : ctx.state;
+    rest = path;
+  }
+
+  for (const segment of rest) {
+    if (current === null || typeof current !== "object" || Array.isArray(current) || !Object.hasOwn(current, segment)) {
+      throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: "${segment}" does not exist.`);
+    }
+    current = current[segment];
+  }
+
+  if (current !== null && typeof current === "object") {
+    throw new RunError("TYPE_MISMATCH", `Reference "${ref}" resolved to an object or array, not a primitive value.`);
+  }
+  return current as Primitive;
+}
+
+/**
+ * Comparison semantics (no implicit coercion):
+ * - eq / neq: operands must share a type, or one must be null; strict equality.
+ * - gt / gte / lt / lte: both operands must be finite numbers.
+ * - in: left is a primitive; right is a literal array; strict-equality membership.
+ */
+export function compare(op: Operator, left: Primitive | Primitive[], right: Primitive | Primitive[]): boolean {
+  if (Array.isArray(left)) throw new RunError("TYPE_MISMATCH", `Left operand of "${op}" must not be an array.`);
+
+  if (op === "in") {
+    if (!Array.isArray(right)) throw new RunError("TYPE_MISMATCH", `Right operand of "in" must be an array.`);
+    return right.some((candidate) => candidate === left);
+  }
+  if (Array.isArray(right)) throw new RunError("TYPE_MISMATCH", `Right operand of "${op}" must not be an array.`);
+
+  if (op === "eq" || op === "neq") {
+    if (left !== null && right !== null && typeof left !== typeof right) {
+      throw new RunError(
+        "TYPE_MISMATCH",
+        `Cannot compare ${typeName(left)} ${JSON.stringify(left)} with ${typeName(right)} ${JSON.stringify(right)} using "${op}".`,
+      );
+    }
+    return op === "eq" ? left === right : left !== right;
+  }
+
+  if (typeof left !== "number" || typeof right !== "number" || !Number.isFinite(left) || !Number.isFinite(right)) {
+    throw new RunError(
+      "TYPE_MISMATCH",
+      `Operator "${op}" requires two numbers (got ${typeName(left)} ${JSON.stringify(left)} and ${typeName(right)} ${JSON.stringify(right)}).`,
+    );
+  }
+  switch (op) {
+    case "gt":
+      return left > right;
+    case "gte":
+      return left >= right;
+    case "lt":
+      return left < right;
+    case "lte":
+      return left <= right;
+  }
+}
+
+function typeName(value: Primitive): string {
+  return value === null ? "null" : typeof value;
+}
+
+function describeOperand(operand: Operand): string {
+  const value = JSON.stringify(operand.value);
+  return operand.ref ? `${operand.ref} = ${value}` : value;
+}
+
+// ---------------------------------------------------------------------------
+// Scenario and input resolution
+// ---------------------------------------------------------------------------
+
+type Resolved<T> = { ok: true } & T | { ok: false; error: SimulationError };
+
+function parseScenario(
+  system: SystemDefinition,
+  raw: unknown,
+): Resolved<{ input: Record<string, unknown>; mocks: Record<string, JsonObject> }> {
+  // Same safety check as definitions: reserved keys are rejected anywhere.
+  const unsafe = findForbiddenKeys(raw);
+  const parsed = ScenarioRunSchema.safeParse(raw);
+  const issues: ValidationIssue[] = [...unsafe, ...(parsed.success ? [] : formatZodIssues(parsed.error))];
+
+  if (parsed.success) {
+    for (const op of Object.keys(parsed.data.mocks)) {
+      if (!system.operations.some((o) => o.id === op)) issues.push({ path: `mocks.${op}`, message: `unknown operation "${op}"` });
+    }
+  }
+  if (issues.length > 0 || !parsed.success) {
+    return { ok: false, error: { code: "INVALID_SCENARIO", message: "The scenario is invalid.", issues } };
+  }
+  return {
+    ok: true,
+    input: structuredClone(parsed.data.input),
+    mocks: structuredClone(parsed.data.mocks) as Record<string, JsonObject>,
+  };
+}
+
+function resolveInput(system: SystemDefinition, raw: Record<string, unknown>): Resolved<{ value: ResolvedInput }> {
+  const issues: ValidationIssue[] = [];
+  const value: ResolvedInput = {};
+
+  for (const key of Object.keys(raw)) {
+    if (!Object.hasOwn(system.input, key)) issues.push({ path: `input.${key}`, message: `unknown input field "${key}"` });
+  }
+  for (const [key, field] of Object.entries(system.input)) {
+    const provided = Object.hasOwn(raw, key);
+    const candidate = provided ? raw[key] : field.default;
+    if (candidate === undefined) {
+      issues.push({ path: `input.${key}`, message: `required input "${key}" (${field.label}) is missing` });
+    } else if (!matchesInputType(candidate, field.type)) {
+      const hint = field.type === "integer" ? " (integer minor units within the safe integer range)" : "";
+      issues.push({ path: `input.${key}`, message: `expected ${field.type}${hint}, got ${JSON.stringify(candidate)}` });
+    } else {
+      value[key] = candidate as Primitive;
+    }
+  }
+
+  if (issues.length > 0) {
+    return { ok: false, error: { code: "INVALID_INPUT", message: "The scenario input is malformed.", issues } };
+  }
+  return { ok: true, value };
+}
+
+function failure(systemId: string | null, warnings: SimulationResult["warnings"], error: SimulationError): SimulationResult {
+  return { status: "error", error, systemId, input: null, trace: [], stateChanges: [], finalState: null, warnings, steps: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Scenario expectations
+// ---------------------------------------------------------------------------
+
+/** Compare a result with a scenario's expectations. Returns unmet expectations (empty if all met). */
+export function checkExpectations(result: SimulationResult, expectation: ScenarioExpectation): string[] {
+  const failures: string[] = [];
+  const actual = result.status === "completed" ? `outcome "${result.outcome.result}"` : `error ${result.error.code}`;
+
+  if (expectation.outcome) {
+    if (result.status !== "completed" || result.outcome.result !== expectation.outcome.result) {
+      failures.push(`expected outcome "${expectation.outcome.result}", got ${actual}`);
+    } else if (expectation.outcome.reason !== undefined && result.outcome.reason !== expectation.outcome.reason) {
+      failures.push(`expected reason ${JSON.stringify(expectation.outcome.reason)}, got ${JSON.stringify(result.outcome.reason)}`);
+    }
+  }
+  if (expectation.error && (result.status !== "error" || result.error.code !== expectation.error.code)) {
+    failures.push(`expected error ${expectation.error.code}, got ${actual}`);
+  }
+  for (const [key, expected] of Object.entries(expectation.state ?? {})) {
+    const value = result.finalState === null ? undefined : result.finalState[key];
+    if (value !== expected) failures.push(`expected state.${key} = ${JSON.stringify(expected)}, got ${JSON.stringify(value)}`);
+  }
+  const visited = new Set(result.trace.map((entry) => entry.nodeId));
+  for (const id of expectation.visited ?? []) if (!visited.has(id)) failures.push(`expected node "${id}" to be visited`);
+  for (const id of expectation.notVisited ?? []) if (visited.has(id)) failures.push(`expected node "${id}" not to be visited`);
+  return failures;
+}

@@ -1,0 +1,305 @@
+/**
+ * Definition and scenario validation: malformed definitions must be rejected
+ * before execution with clear, located messages.
+ */
+import { describe, expect, it } from "vitest";
+import { validateScenarioFile, validateSystem } from "../engine/schema";
+import { simulate } from "../engine/simulator";
+import type { SystemDefinition } from "../engine/types";
+import { loadExampleSystem, minimalSystem } from "./helpers";
+
+function errorsFor(definition: unknown): string[] {
+  const result = validateSystem(definition);
+  expect(result.ok).toBe(false);
+  return result.ok ? [] : result.errors.map((e) => `${e.path}: ${e.message}`);
+}
+
+function nodeById(definition: any, id: string): any {
+  return definition.nodes.find((n: any) => n.id === id);
+}
+
+describe("malformed system definitions", () => {
+  it("rejects non-object input", () => {
+    expect(errorsFor(null).join()).toMatch(/expected object/i);
+    expect(errorsFor("system").join()).toMatch(/expected object/i);
+  });
+
+  it("is reported by simulate as INVALID_DEFINITION without executing anything", () => {
+    const def = minimalSystem();
+    def.nodes[0].next = "missing";
+    const result = simulate(def, {});
+    expect(result.status).toBe("error");
+    if (result.status !== "error") return;
+    expect(result.error.code).toBe("INVALID_DEFINITION");
+    expect(result.error.issues?.[0]?.message).toContain('unknown node "missing"');
+    expect(result.trace).toEqual([]);
+    expect(result.finalState).toBeNull();
+  });
+
+  it("rejects duplicate node ids", () => {
+    const def = minimalSystem();
+    def.nodes.push({ id: "yes", type: "outcome", label: "Dup", result: "yes" });
+    expect(errorsFor(def)).toContain('nodes: duplicate node id "yes"');
+  });
+
+  it("rejects duplicate component and operation ids", () => {
+    const def = minimalSystem();
+    def.components.push({ id: "svc", label: "Again" });
+    def.operations.push({ id: "lookup", component: "svc", label: "Again", response: {} });
+    const errors = errorsFor(def);
+    expect(errors).toContain('components: duplicate component id "svc"');
+    expect(errors).toContain('operations: duplicate operation id "lookup"');
+  });
+
+  it("rejects transitions to unknown nodes", () => {
+    const def = minimalSystem();
+    def.nodes[1].onFalse = "nowhere";
+    expect(errorsFor(def)).toContain('nodes[1] (check): transition to unknown node "nowhere"');
+  });
+
+  it("rejects unsupported node types", () => {
+    const def = minimalSystem();
+    def.nodes[1].type = "loop";
+    expect(errorsFor(def).join()).toContain('unsupported node type "loop"');
+  });
+
+  it("rejects unsupported operators", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition.op = "contains";
+    expect(errorsFor(def).join()).toContain('unsupported operator "contains"');
+  });
+
+  it("rejects unsupported actions and wrong arity", () => {
+    const def = minimalSystem();
+    def.nodes[0].next = "act";
+    def.nodes.push({ id: "act", type: "action", label: "Act", action: "multiply", args: [], assignTo: "counter", next: "check" });
+    expect(errorsFor(def).join()).toContain('unsupported action "multiply"');
+
+    def.nodes.at(-1).action = "add";
+    def.nodes.at(-1).args = [{ value: 1 }];
+    expect(errorsFor(def).join()).toContain('action "add" takes 2 arguments (got 1)');
+  });
+
+  it("rejects unknown keys (typos) on nodes", () => {
+    const def = minimalSystem();
+    def.nodes[0].nxt = "check";
+    expect(errorsFor(def).join()).toMatch(/nxt/);
+  });
+
+  it("requires labels on nodes", () => {
+    const def = minimalSystem();
+    delete def.nodes[0].label;
+    expect(errorsFor(def).join()).toContain("nodes[0].label");
+  });
+
+  it("requires exactly one trigger and at least one outcome", () => {
+    const noTrigger = minimalSystem();
+    noTrigger.nodes[0] = { id: "start", type: "outcome", label: "Start", result: "x" };
+    expect(errorsFor(noTrigger)).toContain("nodes: must contain exactly one trigger node (found 0)");
+
+    const twoTriggers = minimalSystem();
+    twoTriggers.nodes.push({ id: "start2", type: "trigger", label: "Again", next: "check" });
+    expect(errorsFor(twoTriggers)).toContain("nodes: must contain exactly one trigger node (found 2)");
+
+    const noOutcome = minimalSystem();
+    noOutcome.nodes = noOutcome.nodes.slice(0, 2);
+    noOutcome.nodes[1].onTrue = "check";
+    noOutcome.nodes[1].onFalse = "check";
+    expect(errorsFor(noOutcome)).toContain("nodes: must contain at least one outcome node");
+  });
+
+  it("rejects array operands outside the in operator, and in without an array", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition.right = { value: [1, 2] };
+    expect(errorsFor(def).join()).toContain('operator "gt" does not accept an array');
+
+    def.nodes[1].condition = { left: { ref: "input.n" }, op: "in", right: { value: 1 } };
+    expect(errorsFor(def).join()).toContain('operator "in" requires');
+  });
+});
+
+describe("components and operations", () => {
+  it("rejects unknown owning components", () => {
+    const def = minimalSystem();
+    def.nodes[0].component = "ghost";
+    expect(errorsFor(def)).toContain('nodes[0] (start).component: unknown component "ghost"');
+  });
+
+  it("rejects service nodes with unknown targets or operations", () => {
+    const def = loadExampleSystem();
+    nodeById(def, "get-balance").target = "bank";
+    nodeById(def, "reserve-funds").operation = "teleportFunds";
+    const errors = errorsFor(def).join("\n");
+    expect(errors).toContain('unknown component "bank"');
+    expect(errors).toContain('unknown operation "teleportFunds"');
+  });
+
+  it("rejects an operation invoked on a component that does not own it", () => {
+    const def = loadExampleSystem();
+    nodeById(def, "get-balance").operation = "screenTransaction";
+    expect(errorsFor(def).join()).toContain('operation "screenTransaction" belongs to component "compliance", not "ledger"');
+  });
+
+  it("rejects operations whose component is unknown", () => {
+    const def = minimalSystem();
+    def.operations[0].component = "ghost";
+    expect(errorsFor(def)).toContain('operations[0].component: unknown component "ghost"');
+  });
+});
+
+describe("references and state", () => {
+  it("rejects undeclared input fields, state keys and operations", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition.left = { ref: "input.missing" };
+    def.nodes[1].condition.right = { ref: "state.missing" };
+    def.nodes[2].reason = { ref: "responses.unknownOp.value" };
+    const errors = errorsFor(def).join("\n");
+    expect(errors).toContain('input field "missing" is not declared');
+    expect(errors).toContain('state key "missing" is not declared in initialState');
+    expect(errors).toContain('operation "unknownOp" is not declared');
+  });
+
+  it("rejects unknown reference scopes and malformed paths", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition.left = { ref: "env.HOME" };
+    expect(errorsFor(def).join()).toContain("must start with one of: input, state, responses");
+
+    def.nodes[1].condition.left = { ref: "input" };
+    expect(errorsFor(def).join()).toContain("must include a path");
+
+    def.nodes[1].condition.left = { ref: "input.a..b" };
+    expect(errorsFor(def).join()).toContain('invalid segment ""');
+  });
+
+  it("rejects unsafe reference paths", () => {
+    for (const ref of ["state.__proto__", "input.constructor", "responses.lookup.prototype"]) {
+      const def = minimalSystem();
+      def.nodes[1].condition.left = { ref };
+      expect(errorsFor(def).join()).toMatch(/reserved segment|invalid segment/);
+    }
+  });
+
+  it("rejects reserved keys anywhere in the definition", () => {
+    const def = JSON.parse(
+      JSON.stringify(minimalSystem()).replace('"response":{"value":1}', '"response":{"__proto__":{"polluted":true}}'),
+    );
+    expect(errorsFor(def)).toContain('operations[0].response.__proto__: reserved key "__proto__" is not allowed');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("rejects writes to undeclared state keys", () => {
+    const def = minimalSystem();
+    def.nodes[0].next = "update";
+    def.nodes.push({ id: "update", type: "stateUpdate", label: "U", set: { nope: { value: 1 } }, next: "check" });
+    expect(errorsFor(def).join()).toContain('state key "nope" is not declared in initialState');
+  });
+
+  it("rejects responses references without a field path", () => {
+    const def = minimalSystem();
+    def.nodes[2].reason = { ref: "responses.lookup" };
+    expect(errorsFor(def).join()).toContain("must address a field inside the response");
+  });
+});
+
+describe("input metadata", () => {
+  it("validates default values against declared types", () => {
+    const cases: Array<[string, unknown]> = [
+      ["integer", 1.5],
+      ["integer", "10"],
+      ["integer", Number.MAX_SAFE_INTEGER + 1],
+      ["string", 5],
+      ["boolean", "true"],
+      ["number", null],
+    ];
+    for (const [type, value] of cases) {
+      const def = minimalSystem();
+      def.input.n = { type, label: "N", default: value };
+      expect(errorsFor(def).join(), `${type} / ${value}`).toContain("input.n.default");
+    }
+  });
+
+  it("rejects unsupported input types and missing labels", () => {
+    const def = minimalSystem();
+    def.input.n = { type: "decimal", label: "N" };
+    expect(errorsFor(def).join()).toContain('unsupported input type "decimal"');
+
+    def.input.n = { type: "integer" };
+    expect(errorsFor(def).join()).toContain("input.n.label");
+  });
+
+  it("rejects the legacy primitive input declaration", () => {
+    const def = minimalSystem();
+    def.input.n = "integer";
+    expect(errorsFor(def).join()).toContain("input.n");
+  });
+});
+
+describe("unreachable nodes", () => {
+  it("produces a non-blocking warning", () => {
+    const def = minimalSystem();
+    def.nodes.push({ id: "orphan", type: "outcome", label: "Orphan", result: "orphan" });
+    const validation = validateSystem(def);
+    expect(validation.ok).toBe(true);
+    expect(validation.warnings).toEqual([
+      { code: "UNREACHABLE_NODE", nodeId: "orphan", message: 'node "orphan" is not reachable from the trigger' },
+    ]);
+
+    const result = simulate(def, {});
+    expect(result.status).toBe("completed");
+    expect(result.warnings).toHaveLength(1);
+  });
+});
+
+describe("scenario files", () => {
+  const validation = validateSystem(loadExampleSystem());
+  const system = (validation.ok ? validation.system : undefined) as SystemDefinition;
+
+  const scenario = (expect: object, extra: object = {}) => ({
+    scenarios: [{ name: "s", input: {}, expect, ...extra }],
+  });
+
+  it("rejects expectations that reference unknown nodes or state keys", () => {
+    const result = validateScenarioFile(
+      system,
+      scenario({ outcome: { result: "accepted" }, state: { balance: 1 }, visited: ["nope"], notVisited: ["gone"] }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const messages = result.errors.map((e) => e.message);
+    expect(messages).toContain('unknown state key "balance"');
+    expect(messages).toContain('unknown node "nope"');
+    expect(messages).toContain('unknown node "gone"');
+  });
+
+  it("rejects unknown mock operations, outcome results and error codes", () => {
+    const result = validateScenarioFile(
+      system,
+      scenario({ outcome: { result: "pending_review" } }, { mocks: { chargeCard: { ok: true } } }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const messages = result.errors.map((e) => e.message);
+    expect(messages).toContain('unknown operation "chargeCard"');
+    expect(messages).toContain('no outcome node produces result "pending_review"');
+
+    expect(validateScenarioFile(system, scenario({ error: { code: "BOOM" } })).ok).toBe(false);
+  });
+
+  it("requires exactly one of outcome or error", () => {
+    expect(validateScenarioFile(system, scenario({})).ok).toBe(false);
+    expect(
+      validateScenarioFile(system, scenario({ outcome: { result: "accepted" }, error: { code: "INVALID_INPUT" } })).ok,
+    ).toBe(false);
+  });
+
+  it("rejects duplicate scenario names", () => {
+    const s = { name: "dup", expect: { outcome: { result: "accepted" } } };
+    const result = validateScenarioFile(system, { scenarios: [s, s] });
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects unknown mock operations at simulation time", () => {
+    const result = simulate(loadExampleSystem(), { mocks: { chargeCard: { ok: true } } });
+    expect(result.status === "error" && result.error.code).toBe("INVALID_SCENARIO");
+  });
+});

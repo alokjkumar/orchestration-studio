@@ -1,0 +1,50 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { checkExpectations } from "../engine/simulator";
+import type { ScenarioExpectation, SimulationResult } from "../engine/types";
+
+export const EXAMPLE_DIR = join(import.meta.dirname, "..", "systems", "transaction-processing");
+
+export function loadJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+/** A fresh, mutable copy of the example transaction-processing definition. */
+export function loadExampleSystem(): any {
+  return loadJson(join(EXAMPLE_DIR, "system.json"));
+}
+
+export function loadExampleScenarios(): unknown {
+  return loadJson(join(EXAMPLE_DIR, "scenarios.json"));
+}
+
+/** A small valid system for engine tests that should not depend on the example. */
+export function minimalSystem(): any {
+  return {
+    id: "minimal",
+    name: "Minimal",
+    components: [{ id: "svc", label: "Service" }],
+    operations: [{ id: "lookup", component: "svc", label: "Lookup", response: { value: 1 } }],
+    input: { n: { type: "integer", label: "N", default: 1 } },
+    initialState: { counter: 0 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", next: "check" },
+      {
+        id: "check",
+        type: "decision",
+        label: "N positive?",
+        condition: { left: { ref: "input.n" }, op: "gt", right: { value: 0 } },
+        onTrue: "yes",
+        onFalse: "no",
+      },
+      { id: "yes", type: "outcome", label: "Yes", result: "yes" },
+      { id: "no", type: "outcome", label: "No", result: "no" },
+    ],
+  };
+}
+
+/** Assert a simulation result meets a scenario's declared expectations. */
+export function assertExpectations(result: SimulationResult, expectation: ScenarioExpectation): void {
+  expect(checkExpectations(result, expectation)).toEqual([]);
+}

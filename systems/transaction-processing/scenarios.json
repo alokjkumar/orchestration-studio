@@ -1,0 +1,110 @@
+{
+  "scenarios": [
+    {
+      "name": "successful-transaction",
+      "description": "Valid GBP transaction with sufficient funds; compliance passes and the ledger reserves funds.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "expect": {
+        "outcome": { "result": "accepted", "reason": null },
+        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null },
+        "visited": ["get-balance", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
+      "name": "invalid-amount",
+      "description": "Zero amount is rejected before any service is called.",
+      "input": { "amount": 0, "currency": "GBP", "accountId": "acc-001" },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "invalid_amount" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
+        "notVisited": ["check-currency", "get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+      }
+    },
+    {
+      "name": "negative-amount",
+      "description": "Negative amount is rejected before any service is called.",
+      "input": { "amount": -100, "currency": "GBP", "accountId": "acc-001" },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "invalid_amount" },
+        "state": { "status": "rejected", "reservedAmount": 0 },
+        "notVisited": ["check-currency", "get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+      }
+    },
+    {
+      "name": "unsupported-currency",
+      "description": "JPY is not in the supported currency list.",
+      "input": { "amount": 2500, "currency": "JPY", "accountId": "acc-001" },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "unsupported_currency" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
+        "notVisited": ["get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+      }
+    },
+    {
+      "name": "insufficient-funds",
+      "description": "Available balance is lower than the requested amount.",
+      "input": { "amount": 50000, "currency": "EUR", "accountId": "acc-001" },
+      "mocks": { "getBalance": { "availableBalance": 1000 } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "insufficient_funds" },
+        "state": { "status": "rejected", "availableBalance": 1000, "reservedAmount": 0 },
+        "visited": ["get-balance", "check-funds"],
+        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
+      "name": "exact-balance",
+      "description": "Amount equal to the available balance is accepted (boundary).",
+      "input": { "amount": 10000, "currency": "USD", "accountId": "acc-001" },
+      "expect": {
+        "outcome": { "result": "accepted", "reason": null },
+        "state": { "status": "accepted", "availableBalance": 0, "reservedAmount": 10000 }
+      }
+    },
+    {
+      "name": "compliance-rejection",
+      "description": "Compliance screening fails the transaction.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "screenTransaction": { "status": "failed" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "compliance_failed" },
+        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["screen-compliance", "check-compliance-passed"],
+        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
+      "name": "compliance-timeout",
+      "description": "Compliance screening times out; the transaction is rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "screenTransaction": { "status": "timeout" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "compliance_timeout" },
+        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["screen-compliance", "check-compliance-timeout"],
+        "notVisited": ["check-compliance-passed", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
+      "name": "ledger-failure",
+      "description": "Compliance passes but the ledger fails to reserve funds.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "reserveFunds": { "status": "failed" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "ledger_failure" },
+        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["screen-compliance", "reserve-funds", "check-reservation"],
+        "notVisited": ["calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
+      "name": "malformed-amount",
+      "description": "A fractional amount is malformed input (not integer minor units) and is rejected before execution.",
+      "input": { "amount": 25.5, "currency": "GBP", "accountId": "acc-001" },
+      "expect": {
+        "error": { "code": "INVALID_INPUT" },
+        "notVisited": ["receive-transaction"]
+      }
+    }
+  ]
+}

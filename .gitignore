@@ -1,0 +1,12 @@
+node_modules/
+coverage/
+dist/
+*.log
+.DS_Store
+
+# Local secrets and machine-specific settings
+.env
+.env.*
+.claude/settings.local.json
+.vscode/
+.idea/

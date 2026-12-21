@@ -1,0 +1,26 @@
+{
+  "name": "orchestration-studio",
+  "version": "0.1.0",
+  "description": "AI-native prototyping harness for modelling and simulating system behaviour from declarative definitions.",
+  "license": "MIT",
+  "author": "Alok Kumar",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "simulate": "tsx scripts/simulate.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
