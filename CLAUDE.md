@@ -29,14 +29,17 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 
 - `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `ACTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation and produces unreachable-node warnings.
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
-- `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`.
+- `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`. Per-run context (state, latest responses, per-operation invocation counters) is created inside each `simulate()` call, so nothing carries over between runs.
 - `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `presentation.json` (business-level subprocess groupings, display only) and `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
 - `scripts/simulate.ts` is the CLI. It is the only non-test code that does file I/O.
 - `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `checkExpectations` and `nodeTransitions` from the engine and only maps their output to the screen.
   - `web/src/lib/` holds pure, unit-tested modules:
     - `discovery` turns raw files into system entries;
     - `graph` and `layout` build the diagram;
-    - `execution` maps a trace to nodes and edges;
+    - `execution` maps a trace to nodes and edges, and provides the three call counts. These are never mixed:
+      - operation-level `invocation` (run-wide; selects sequence entries);
+      - node-level runs;
+      - the runs of the service nodes behind a call stub or subprocess call;
     - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes;
     - `presentation` validates `presentation.json` against the definition; `collapse` turns the graph into its presented form (collapsed subprocesses, merged exits) and lifts the execution overlay onto it; `swimlanes` places nodes by owning component and service calls as stubs in the target's lane;
     - `viewState` holds per-mode view preferences (never simulation state).
@@ -55,7 +58,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - **No business logic in `web/`.** The frontend never evaluates conditions, branches or outcomes itself, and never special-cases a particular system, outcome or field name. Everything system-specific comes from the definition.
 - **Out of scope:**
   - backend or server, database, external integrations, real money, embedded AI;
-  - async processing, retries, parallel execution, real-time simulation;
+  - async processing, engine-level retry policies (retry loops in definitions are supported), parallel execution, real-time simulation, event queues and virtual clocks, input- or request-dependent mock responses, persistent state across runs;
   - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits, nested or overlapping subprocesses.
 
   Flag requests that need these instead of building them.
@@ -91,7 +94,7 @@ The full reference with an example of every node type is in the README. The rule
 
 - **Node types.** Every node needs `id`, `type` and `label`. It may also have a `description` and an owning `component`.
   - `trigger`: `next`. There must be exactly one.
-  - `service`: `target` (a component ID), `operation` (an operation ID owned by that component), `next`.
+  - `service`: `target` (a component ID), `operation` (an operation ID owned by that component), `next`. It may also have a `request`: a flat map of field → value (`{ "ref" }` / `{ "value" }`, primitives only). The request is resolved when the call is made and recorded in the trace; it never selects the mocked response.
   - `decision`: `condition: { left, op, right }`, `onTrue`, `onFalse`.
   - `action`: `action` (`add` or `subtract`), `args` (2 values), `assignTo` (a state key), `next`.
   - `stateUpdate`: `set: { <stateKey>: <value> }`, `next`.
@@ -101,12 +104,23 @@ The full reference with an example of every node type is in the README. The rule
   - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`.
   - There is no type coercion: compare numbers with numbers and strings with strings.
 - **State.** Every key a node writes must already exist in `initialState`. State is flat and holds primitive values only.
-- **Components and operations.** A new external dependency means a new component plus one or more operations. Each operation has a default mock `response`. Scenarios override that response via `mocks.<operationId>`.
+- **Components and operations.** A new external dependency means a new component plus one or more operations. Each operation has a default mock `response`. Scenarios override that response via `mocks.<operationId>`:
+  - with one object, returned on **every** call;
+  - or with a **non-empty array** of objects, consumed **one per call**. Calls are counted per operation across all nodes, and the count restarts every run.
+
+  A call after the last entry stops the run with `MOCK_SEQUENCE_EXHAUSTED`: the engine never repeats the last entry or falls back to the default. So a 1-entry sequence is not the same as a fixed response.
 - **Input.** A new input needs `{ type, label, description?, default? }`. Money is in integer minor units, using type `integer`.
 - **Outcomes.** Keep the terminal `status` in state consistent with the outcome `result`. The example does this with a state update before every outcome.
 - **Strict schemas.** Unknown keys are rejected, so a typo like `nxt` fails validation with its exact location. Read the reported path before changing anything else.
 - **Cycles** are allowed, and `maxSteps` bounds them.
 - **Service failures are data.** Model unavailability, timeouts and bad responses as response values (e.g. `status`) and branch to a business outcome. Never rely on an engine error (`status: "error"`) to represent a service failure. Mocks replace the whole default response, so a field may be absent or of the wrong type. Guard such fields with `hasType` before comparing them (see "Modelling service failures" in the README).
+- **Retries are orchestration logic in the definition**, never in the engine. Use existing primitives:
+  - an attempt counter in `initialState`;
+  - an `add` action to increment it;
+  - a "retryable status?" decision;
+  - an "attempts left?" decision that loops back to the service node, or to a second node calling the same operation.
+
+  Test with mock sequences (`[{ "status": "timeout" }, { "status": "created", … }]`). Prove the bound with a sequence **longer** than the limit, asserting the failure outcome and the counter in `expect.state`. Don't rely on `MOCK_SEQUENCE_EXHAUSTED` for that: exhaustion means the scenario ran out of responses, not that the service failed. See "Modelling retries" in the README.
 
 ## Presentation metadata (`presentation.json`)
 
@@ -148,12 +162,13 @@ There are two kinds of test. Keep them apart.
 | Inputs | Inline systems (`minimalSystem()`) and frozen fixtures in `tests/fixtures/` (`loadReferenceSystem()`), via `tests/helpers.ts` | The real definitions in `systems/`, via `tests/system-helpers.ts` |
 | Should break when | The engine's behaviour changes. | A system's business rules change. |
 
+- **Frozen framework fixtures:** `tests/fixtures/reference-flow.json` (every node type) and `tests/fixtures/service-interactions.json` (request payloads, a retry on one node, and a retry through a second node calling the same operation). Both are frozen.
 - **Framework tests must never read `systems/`.** `tests/boundaries.test.ts` fails if `tests/helpers.ts` or any top-level `*.test.ts` other than `systems.test.ts` imports `system-helpers` or has a path literal pointing into `systems/`. As a result, a PM-driven edit to `systems/` can only break system scenario tests.
 - **`tests/fixtures/reference-flow.json` is frozen.** It is a realistic multi-step flow that uses every node type, and framework assertions pin its exact values (balances, node ids, reasons). Don't edit it to mirror business changes. If a framework test needs something new, prefer an inline system or a new fixture file over changing this one.
 - **Business changes are covered by scenarios.** Add or adjust scenarios in `systems/<name>/scenarios.json`. `tests/systems.test.ts` picks them up automatically, so a new system directory is tested with no code change. Put cross-scenario business rules (e.g. "funds are only reserved on acceptance") in `systems/<name>/<name>.test.ts`. Load the system with `loadSystem(basename(import.meta.dirname))` from `tests/system-helpers.ts` so the directory stays portable. Update those rules when requirements change.
 - **When a framework test fails after a `systems/` edit**, that is a boundary leak, not a reason to change the assertion. Report it.
 - **Interface tests** are in `web/src/lib/*.test.ts` and run in Node (no DOM).
-  - Most use the frozen `tests/fixtures/reference-flow.json` or inline systems, via `web/src/lib/test-fixtures.ts`.
+  - Most use the frozen fixtures (`reference-flow.json`, `service-interactions.json`) or inline systems, via `web/src/lib/test-fixtures.ts`.
   - The exception is `systems.smoke.test.ts`. It is generic over every directory in `systems/` and checks that each system's graph builds and every scenario's trace maps onto it. It also checks that `presentation.json` has no problems, cannot change any simulation result, and that every trace maps onto the collapsed and expanded presentations in both layouts. It makes no system-specific assertions, so a new system is covered automatically. If it fails after a `systems/` edit, the definition likely has a problem the interface can't draw. Report it rather than editing the test.
 
 ## Extending the engine (only with explicit authorisation)

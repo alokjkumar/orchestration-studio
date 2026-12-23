@@ -18,6 +18,7 @@ import {
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   callExecuted,
+  callsOf,
   isSubprocess,
   presentedSubgraph,
   presentOverlay,
@@ -29,7 +30,7 @@ import {
   type SubprocessNode,
   type SubprocessRun,
 } from "../lib/collapse";
-import type { ExecutionOverlay } from "../lib/execution";
+import { serviceNodesRunCount, type ExecutionOverlay } from "../lib/execution";
 import type { ComponentInfo, WorkflowGraph as BaseGraph } from "../lib/graph";
 import { layoutGraph, placeFrames, type Density, type Direction, type PlacedFrame, type Point, type PositionedNode } from "../lib/layout";
 import { layoutSwimlanes, type CallStub, type Lane, type Side } from "../lib/swimlanes";
@@ -48,10 +49,17 @@ type WorkflowNodeData = {
   details: boolean;
   /** Subprocess nodes: how the underlying nodes ran, with member labels for display. */
   run: (SubprocessRun & { labelOf: (id: string) => string }) | null;
+  /**
+   * Service calls this node made in the run: for a service node, its own executions
+   * (node-level); for a collapsed subprocess, the executions of the member service nodes
+   * that make each call. Never the operation's run-wide total.
+   */
+  calls: CallCount[];
   onToggle: (id: string) => void;
 };
 type FrameData = { frame: PlacedFrame; onToggle: (id: string) => void; status: "idle" | "executed" | "dimmed" };
 type LaneData = { lane: Lane; direction: Direction };
+type CallCount = { operationId: string; label: string; count: number };
 type StubData = { stub: CallStub; executed: boolean; dimmed: boolean; steps: number[]; details: boolean; direction: Direction };
 
 type RoutedEdgeData = {
@@ -177,6 +185,7 @@ export function WorkflowGraph(props: Props) {
         else status = "dimmed";
       }
       const run = isSubprocess(node) && overlay ? { ...subprocessRun(node.members, overlay, baseGraph), labelOf } : null;
+      const calls: CallCount[] = callsOf(node).map((c) => ({ operationId: c.operationId, label: c.operationLabel, count: serviceNodesRunCount(overlay, c.serviceNodeIds) }));
       out.push({
         id: node.id,
         type: "workflow",
@@ -186,7 +195,7 @@ export function WorkflowGraph(props: Props) {
         draggable: false,
         connectable: false,
         selected: node.id === selectedNodeId,
-        data: { node, status, steps: lifted?.stepsByNode.get(node.id) ?? [], selected: node.id === selectedNodeId, direction, density, details, run, onToggle: toggle },
+        data: { node, status, steps: lifted?.stepsByNode.get(node.id) ?? [], selected: node.id === selectedNodeId, direction, density, details, run, calls, onToggle: toggle },
       });
     }
     for (const stub of laidOut.stubs) {
@@ -324,7 +333,7 @@ function formatSteps(steps: number[]): string {
 // ---------------------------------------------------------------------------
 
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlowNode>) {
-  const { node, status, steps, selected, direction, density, details, run, onToggle } = data;
+  const { node, status, steps, selected, direction, density, details, run, calls, onToggle } = data;
   const [targetPos, sourcePos] = direction === "LR" ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom];
   const compact = density === "compact";
   const sub = isSubprocess(node) ? node : null;
@@ -344,6 +353,7 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
         <div className="wf-node__row">
           {sub ? <ToggleButton sub={sub} onToggle={onToggle} /> : <span className="wf-node__glyph" aria-hidden>{meta.glyph}</span>}
           <div className="wf-node__label">{node.label}</div>
+          <RepeatedCalls calls={calls} subprocess={!!sub} corner />
           {status === "error" && <span className="wf-node__error wf-node__error--corner">{sub ? "stopped here" : "error here"}</span>}
         </div>
       ) : (
@@ -365,7 +375,10 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
         )}
         {status === "error" && <span className="wf-node__error">{sub ? "stopped here" : "error here"}</span>}
       </div>
-      <div className="wf-node__label">{node.label}</div>
+      <div className="wf-node__label">
+        {node.label}
+        <RepeatedCalls calls={calls} subprocess={!!sub} />
+      </div>
       {!isSubprocess(node) && <TechnicalDetail node={node} />}
       {sub && (
         <>
@@ -390,6 +403,19 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
     </div>
   );
 });
+
+/** "×3" on a service node called repeatedly; "Submit request ×3" on a subprocess. Shown in every mode: a retry is business-relevant. */
+function RepeatedCalls({ calls, subprocess, corner = false }: { calls: CallCount[]; subprocess: boolean; corner?: boolean }) {
+  const repeated = calls.filter((c) => c.count > 1);
+  if (repeated.length === 0) return null;
+  const badges = repeated.map((c) => (
+    <span key={c.operationId} className="wf-calls" title={`${c.label}: called ${c.count} times by ${subprocess ? "the steps inside" : "this step"} in this run`}>
+      {subprocess ? `${c.label} ` : ""}×{c.count}
+    </span>
+  ));
+  // Compact nodes keep the label's full width: the badges sit above the node's corner.
+  return corner ? <span className="wf-calls-corner">{badges}</span> : <>{badges}</>;
+}
 
 function ToggleButton({ sub, onToggle }: { sub: SubprocessNode; onToggle: (id: string) => void }) {
   return (
@@ -485,7 +511,14 @@ function StubNode({ data }: NodeProps<StubFlowNode>) {
       title={`${stub.call.target?.label ?? "?"} · ${stub.call.operationLabel}: a mocked operation. Called from the connected step; the model does not describe processing inside ${stub.call.target?.label ?? "the target"}.`}
     >
       <Handle type="target" position={targetPos} className="wf-handle" isConnectable={false} />
-      <span className="wf-stub__op">{stub.call.operationLabel}</span>
+      <span className="wf-stub__op">
+        {stub.call.operationLabel}
+        {steps.length > 1 && (
+          <span className="wf-calls" title={`Called ${steps.length} times from the connected step in this run`}>
+            ×{steps.length}
+          </span>
+        )}
+      </span>
       {details && <span className="wf-stub__meta">operation{steps.length > 0 ? ` · ${formatSteps(steps)}` : ""}</span>}
     </div>
   );

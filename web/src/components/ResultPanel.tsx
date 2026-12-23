@@ -1,6 +1,7 @@
 import type { ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry } from "../../../engine/types";
 import type { Problem } from "../lib/discovery";
 import type { DraftProblem } from "../lib/runConfig";
+import { describeResponseSource, operationCallCounts } from "../lib/execution";
 import { NODE_TYPE_META, componentColor, formatValue } from "../lib/format";
 import { BRANCH_LABELS, describeCondition, describeValue, nodeBranches, operatorSymbol } from "../lib/graph";
 import type { Subprocess } from "../lib/presentation";
@@ -116,6 +117,7 @@ export function TraceList({
   onSelect: (id: string) => void;
 }) {
   if (result.trace.length === 0) return <p className="muted">No steps were executed.</p>;
+  const operationCalls = operationCallCounts(result);
   return (
     <ol className="trace">
       {result.trace.map((entry) => (
@@ -129,7 +131,7 @@ export function TraceList({
               <span className="trace__title">
                 <span className="trace__type">{NODE_TYPE_META[entry.nodeType].label}</span> {entry.label}
               </span>
-              <TraceDetail entry={entry} system={system} />
+              <TraceDetail entry={entry} system={system} operationCalls={operationCalls} />
             </span>
           </button>
         </li>
@@ -149,7 +151,23 @@ export function TraceList({
   );
 }
 
-export function TraceDetail({ entry, system }: { entry: TraceEntry; system: SystemDefinition }) {
+/**
+ * One trace entry's details. `operationCalls` (operation-level totals for the run) decides
+ * whether to number a service call: "call #2" is shown only when the operation was called
+ * more than once, and it is the operation's call number, not a count for this node.
+ */
+export function TraceDetail({
+  entry,
+  system,
+  operationCalls,
+  inlineRequest = true,
+}: {
+  entry: TraceEntry;
+  system: SystemDefinition;
+  operationCalls: Map<string, number>;
+  /** The inspector shows the request as a table instead. */
+  inlineRequest?: boolean;
+}) {
   return (
     <>
       {entry.nodeType === "decision" && (
@@ -164,8 +182,23 @@ export function TraceDetail({ entry, system }: { entry: TraceEntry; system: Syst
           <span className="chip chip--small" style={{ ["--chip" as string]: componentColor(system.components.findIndex((c) => c.id === entry.target.id)) }}>
             {entry.target.label}
           </span>{" "}
-          {entry.operation.label} → <code>{JSON.stringify(entry.response)}</code>{" "}
-          <span className="muted">({entry.responseSource === "scenario" ? "scenario mock" : "default mock"})</span>
+          {entry.operation.label}
+          {(operationCalls.get(entry.operation.id) ?? 0) > 1 && (
+            <span className="badge badge--call" title="Operation-level call number in this run, counted across every step that calls this operation">
+              call #{entry.invocation}
+            </span>
+          )}{" "}
+          → <code>{JSON.stringify(entry.response)}</code> <span className="muted">({describeResponseSource(entry)})</span>
+        </span>
+      )}
+      {entry.nodeType === "service" && entry.request && inlineRequest && (
+        <span className="trace__detail trace__request mono" title={Object.entries(entry.request).map(([k, v]) => `${k} ← ${v.ref ?? "literal"}`).join("\n")}>
+          request: {Object.entries(entry.request).map(([k, v], i) => (
+            <span key={k}>
+              {i > 0 ? ", " : ""}
+              {k} = <strong>{formatValue(v.value)}</strong>
+            </span>
+          ))}
         </span>
       )}
       {entry.nodeType === "action" && (
@@ -223,6 +256,7 @@ export function NodeInspector({
   const node = system.nodes.find((n) => n.id === nodeId);
   if (!node) return <p className="muted">Select a node in the graph or the trace to inspect it.</p>;
   const entries = result?.trace.filter((e) => e.nodeId === node.id) ?? [];
+  const operationCalls = result ? operationCallCounts(result) : new Map<string, number>();
   const component = system.components.findIndex((c) => c.id === node.component);
   const isErrorNode = result?.status === "error" && result.error.nodeId === node.id;
 
@@ -244,6 +278,12 @@ export function NodeInspector({
           <>
             <Row k="Calls">{system.components.find((c) => c.id === node.target)?.label ?? node.target}</Row>
             <Row k="Operation">{system.operations.find((o) => o.id === node.operation)?.label ?? node.operation}</Row>
+            {node.request &&
+              Object.entries(node.request).map(([field, source]) => (
+                <Row key={field} k={`Sends ${field}`}>
+                  <code>{describeValue(source)}</code>
+                </Row>
+              ))}
           </>
         )}
         {node.type === "decision" && (
@@ -289,11 +329,38 @@ export function NodeInspector({
       )}
       {!result && <p className="muted">No current simulation.</p>}
       {result && entries.length === 0 && !isErrorNode && <p className="muted">Not executed in this run.</p>}
+      {entries.length > 1 && <p className="muted">This step ran {entries.length} times.</p>}
       {entries.map((entry) => (
         <div key={entry.step} className="inspector__entry">
-          <div className="inspector__step">Step {entry.step}</div>
-          <TraceDetail entry={entry} system={system} />
-          {entry.nodeType === "service" && <pre className="code-block">{JSON.stringify(entry.response, null, 2)}</pre>}
+          <div className="inspector__step">
+            Step {entry.step}
+            {entry.nodeType === "service" && (operationCalls.get(entry.operation.id) ?? 0) > 1 && (
+              <span className="muted"> · {entry.operation.label} call #{entry.invocation} (counted across all steps)</span>
+            )}
+          </div>
+          <TraceDetail entry={entry} system={system} operationCalls={operationCalls} inlineRequest={false} />
+          {entry.nodeType === "service" && (
+            <>
+              {entry.request && (
+                <>
+                  <div className="inspector__label">Request</div>
+                  <table className="request-table">
+                    <tbody>
+                      {Object.entries(entry.request).map(([field, operand]) => (
+                        <tr key={field}>
+                          <td className="mono">{field}</td>
+                          <td className="mono">{formatValue(operand.value)}</td>
+                          <td className="muted mono">{operand.ref ?? "literal"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
+              <div className="inspector__label">Response · {describeResponseSource(entry)}</div>
+              <pre className="code-block">{JSON.stringify(entry.response, null, 2)}</pre>
+            </>
+          )}
         </div>
       ))}
     </div>

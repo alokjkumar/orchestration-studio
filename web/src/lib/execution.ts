@@ -44,3 +44,45 @@ export const EMPTY_OVERLAY: ExecutionOverlay = {
   errorNodeId: null,
   pathNodes: new Set(),
 };
+
+// ---------------------------------------------------------------------------
+// Call counts. Three distinct counts, never mixed:
+// - operation-level: how many times an operation was called in the run, across every
+//   node that calls it (the trace's `invocation`; it selects mock sequence entries);
+// - node-level: how many times one node ran (its steps in the overlay);
+// - call-level (a stub or a collapsed subprocess's call): the executions of the service
+//   nodes that actually make that call.
+// ---------------------------------------------------------------------------
+
+type ServiceEntry = Extract<SimulationResult["trace"][number], { nodeType: "service" }>;
+
+/** Operation id → total calls in the run (operation-level). */
+export function operationCallCounts(result: SimulationResult): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const entry of result.trace) {
+    if (entry.nodeType === "service") counts.set(entry.operation.id, (counts.get(entry.operation.id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** How many times this node ran (node-level). */
+export function nodeRunCount(overlay: ExecutionOverlay | null, nodeId: string): number {
+  return overlay?.stepsByNode.get(nodeId)?.length ?? 0;
+}
+
+/** How many times any of these service nodes ran (a call stub or a subprocess's call). */
+export function serviceNodesRunCount(overlay: ExecutionOverlay | null, serviceNodeIds: readonly string[]): number {
+  return serviceNodeIds.reduce((sum, id) => sum + nodeRunCount(overlay, id), 0);
+}
+
+/** Where a service call's response came from, in words. */
+export function describeResponseSource(entry: ServiceEntry): string {
+  switch (entry.responseSource) {
+    case "default":
+      return "default response";
+    case "scenario":
+      return "fixed scenario response";
+    case "sequence":
+      return `sequence response ${entry.invocation} of ${entry.sequenceLength}`;
+  }
+}

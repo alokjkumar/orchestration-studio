@@ -1,0 +1,458 @@
+{
+  "id": "service-interactions",
+  "name": "Service interactions (framework fixture)",
+  "description": "FROZEN framework fixture: request payloads and bounded retries. Lookup retries on the same node; submit retries through a second node that calls the same operation. Do not edit to mirror business changes.",
+  "maxSteps": 100,
+  "components": [
+    {
+      "id": "orchestrator",
+      "label": "Orchestrator"
+    },
+    {
+      "id": "lookup-service",
+      "label": "Lookup Service"
+    },
+    {
+      "id": "submit-service",
+      "label": "Submit Service"
+    }
+  ],
+  "operations": [
+    {
+      "id": "lookup",
+      "component": "lookup-service",
+      "label": "Look up subject",
+      "response": {
+        "status": "found",
+        "token": "tok-default"
+      }
+    },
+    {
+      "id": "submit",
+      "component": "submit-service",
+      "label": "Submit request",
+      "response": {
+        "status": "accepted",
+        "receiptId": "rcpt-default"
+      }
+    }
+  ],
+  "input": {
+    "subjectId": {
+      "type": "string",
+      "label": "Subject ID",
+      "default": "subject-001"
+    }
+  },
+  "initialState": {
+    "lookupAttempts": 0,
+    "submitAttempts": 0,
+    "status": "received",
+    "reason": null,
+    "receiptId": null
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "type": "trigger",
+      "label": "Start",
+      "component": "orchestrator",
+      "next": "count-lookup-attempt"
+    },
+    {
+      "id": "count-lookup-attempt",
+      "type": "action",
+      "label": "Count lookup attempt",
+      "component": "orchestrator",
+      "action": "add",
+      "args": [
+        {
+          "ref": "state.lookupAttempts"
+        },
+        {
+          "value": 1
+        }
+      ],
+      "assignTo": "lookupAttempts",
+      "next": "lookup-subject"
+    },
+    {
+      "id": "lookup-subject",
+      "type": "service",
+      "label": "Look up subject",
+      "component": "orchestrator",
+      "target": "lookup-service",
+      "operation": "lookup",
+      "request": {
+        "subjectId": {
+          "ref": "input.subjectId"
+        },
+        "attempt": {
+          "ref": "state.lookupAttempts"
+        }
+      },
+      "next": "check-lookup-readable"
+    },
+    {
+      "id": "check-lookup-readable",
+      "type": "decision",
+      "label": "Lookup status readable?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.lookup.status"
+        },
+        "op": "hasType",
+        "right": {
+          "value": "string"
+        }
+      },
+      "onTrue": "check-lookup-found",
+      "onFalse": "fail-lookup-invalid"
+    },
+    {
+      "id": "check-lookup-found",
+      "type": "decision",
+      "label": "Subject found?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.lookup.status"
+        },
+        "op": "eq",
+        "right": {
+          "value": "found"
+        }
+      },
+      "onTrue": "count-submit-attempt",
+      "onFalse": "check-lookup-retryable"
+    },
+    {
+      "id": "check-lookup-retryable",
+      "type": "decision",
+      "label": "Lookup unavailable?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.lookup.status"
+        },
+        "op": "in",
+        "right": {
+          "value": [
+            "unavailable",
+            "timeout"
+          ]
+        }
+      },
+      "onTrue": "check-lookup-attempts-left",
+      "onFalse": "fail-lookup-not-found"
+    },
+    {
+      "id": "check-lookup-attempts-left",
+      "type": "decision",
+      "label": "Lookup attempts left? (max 2)",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "state.lookupAttempts"
+        },
+        "op": "lt",
+        "right": {
+          "value": 2
+        }
+      },
+      "onTrue": "count-lookup-attempt",
+      "onFalse": "fail-lookup-unavailable"
+    },
+    {
+      "id": "count-submit-attempt",
+      "type": "action",
+      "label": "Count submit attempt",
+      "component": "orchestrator",
+      "action": "add",
+      "args": [
+        {
+          "ref": "state.submitAttempts"
+        },
+        {
+          "value": 1
+        }
+      ],
+      "assignTo": "submitAttempts",
+      "next": "submit-request"
+    },
+    {
+      "id": "submit-request",
+      "type": "service",
+      "label": "Submit request",
+      "component": "orchestrator",
+      "target": "submit-service",
+      "operation": "submit",
+      "request": {
+        "subjectId": {
+          "ref": "input.subjectId"
+        },
+        "token": {
+          "ref": "responses.lookup.token"
+        },
+        "attempt": {
+          "ref": "state.submitAttempts"
+        },
+        "mode": {
+          "value": "standard"
+        }
+      },
+      "next": "check-submit-readable"
+    },
+    {
+      "id": "count-resubmit-attempt",
+      "type": "action",
+      "label": "Count resubmit attempt",
+      "component": "orchestrator",
+      "action": "add",
+      "args": [
+        {
+          "ref": "state.submitAttempts"
+        },
+        {
+          "value": 1
+        }
+      ],
+      "assignTo": "submitAttempts",
+      "next": "resubmit-request"
+    },
+    {
+      "id": "resubmit-request",
+      "type": "service",
+      "label": "Resubmit request",
+      "component": "orchestrator",
+      "target": "submit-service",
+      "operation": "submit",
+      "request": {
+        "subjectId": {
+          "ref": "input.subjectId"
+        },
+        "token": {
+          "ref": "responses.lookup.token"
+        },
+        "attempt": {
+          "ref": "state.submitAttempts"
+        },
+        "mode": {
+          "value": "retry"
+        }
+      },
+      "next": "check-submit-readable"
+    },
+    {
+      "id": "check-submit-readable",
+      "type": "decision",
+      "label": "Submit status readable?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.submit.status"
+        },
+        "op": "hasType",
+        "right": {
+          "value": "string"
+        }
+      },
+      "onTrue": "check-submit-accepted",
+      "onFalse": "fail-submit-invalid"
+    },
+    {
+      "id": "check-submit-accepted",
+      "type": "decision",
+      "label": "Submit accepted?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.submit.status"
+        },
+        "op": "eq",
+        "right": {
+          "value": "accepted"
+        }
+      },
+      "onTrue": "check-receipt-present",
+      "onFalse": "check-submit-retryable"
+    },
+    {
+      "id": "check-submit-retryable",
+      "type": "decision",
+      "label": "Submit unavailable?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.submit.status"
+        },
+        "op": "in",
+        "right": {
+          "value": [
+            "unavailable",
+            "timeout"
+          ]
+        }
+      },
+      "onTrue": "check-submit-attempts-left",
+      "onFalse": "fail-submit-rejected"
+    },
+    {
+      "id": "check-submit-attempts-left",
+      "type": "decision",
+      "label": "Submit attempts left? (max 3)",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "state.submitAttempts"
+        },
+        "op": "lt",
+        "right": {
+          "value": 3
+        }
+      },
+      "onTrue": "count-resubmit-attempt",
+      "onFalse": "fail-submit-exhausted"
+    },
+    {
+      "id": "check-receipt-present",
+      "type": "decision",
+      "label": "Receipt returned?",
+      "component": "orchestrator",
+      "condition": {
+        "left": {
+          "ref": "responses.submit.receiptId"
+        },
+        "op": "hasType",
+        "right": {
+          "value": "string"
+        }
+      },
+      "onTrue": "record-receipt",
+      "onFalse": "fail-submit-invalid"
+    },
+    {
+      "id": "record-receipt",
+      "type": "stateUpdate",
+      "label": "Record receipt",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "completed"
+        },
+        "receiptId": {
+          "ref": "responses.submit.receiptId"
+        }
+      },
+      "next": "completed"
+    },
+    {
+      "id": "completed",
+      "type": "outcome",
+      "label": "Completed",
+      "component": "orchestrator",
+      "result": "completed"
+    },
+    {
+      "id": "fail-lookup-invalid",
+      "type": "stateUpdate",
+      "label": "Fail: invalid lookup response",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "lookup_invalid_response"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "fail-lookup-not-found",
+      "type": "stateUpdate",
+      "label": "Fail: subject not found",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "lookup_not_found"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "fail-lookup-unavailable",
+      "type": "stateUpdate",
+      "label": "Fail: lookup unavailable",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "lookup_unavailable"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "fail-submit-invalid",
+      "type": "stateUpdate",
+      "label": "Fail: invalid submit response",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "submit_invalid_response"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "fail-submit-rejected",
+      "type": "stateUpdate",
+      "label": "Fail: submit rejected",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "submit_rejected"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "fail-submit-exhausted",
+      "type": "stateUpdate",
+      "label": "Fail: submit attempts exhausted",
+      "component": "orchestrator",
+      "set": {
+        "status": {
+          "value": "failed"
+        },
+        "reason": {
+          "value": "submit_attempts_exhausted"
+        }
+      },
+      "next": "failed"
+    },
+    {
+      "id": "failed",
+      "type": "outcome",
+      "label": "Failed",
+      "component": "orchestrator",
+      "result": "failed",
+      "reason": {
+        "ref": "state.reason"
+      }
+    }
+  ]
+}

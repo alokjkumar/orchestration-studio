@@ -103,6 +103,11 @@ function printResult(systemName: string, scenario: ScenarioDefinition, result: S
   for (const failure of unmet) console.log(`  - ${failure}`);
 }
 
+function responseSourceText(entry: Extract<TraceEntry, { nodeType: "service" }>): string {
+  if (entry.responseSource === "sequence") return `mock sequence ${entry.invocation}/${entry.sequenceLength}`;
+  return `${entry.responseSource} mock`;
+}
+
 function printEntry(entry: TraceEntry): void {
   const component = entry.component ? `  [${entry.component.label}]` : "";
   console.log(`  ${String(entry.step).padStart(2)}. ${entry.nodeType.padEnd(11)} ${entry.label}${component}`);
@@ -110,7 +115,11 @@ function printEntry(entry: TraceEntry): void {
 
   switch (entry.nodeType) {
     case "service":
-      detail(`call ${entry.target.label}.${entry.operation.id} → ${JSON.stringify(entry.response)} (${entry.responseSource} mock)`);
+      detail(`call ${entry.target.label}.${entry.operation.id} #${entry.invocation}`);
+      if (entry.request) {
+        detail(`  request: ${Object.entries(entry.request).map(([field, value]) => `${field}: ${operand(value)}`).join(", ")}`);
+      }
+      detail(`  → ${JSON.stringify(entry.response)} (${responseSourceText(entry)})`);
       break;
     case "decision":
       detail(`${operand(entry.left)} ${entry.op} ${operand(entry.right)} → ${entry.result}`);

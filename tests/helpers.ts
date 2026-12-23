@@ -26,6 +26,15 @@ export function loadReferenceSystem(): any {
   return loadJson(join(FIXTURES_DIR, "reference-flow.json"));
 }
 
+/**
+ * A fresh copy of the frozen service-interactions fixture: request payloads, a lookup
+ * retried on the same node, and a submit retried through a second node that calls the
+ * same operation (max 2 lookup and 3 submit attempts).
+ */
+export function loadServiceInteractionsSystem(): any {
+  return loadJson(join(FIXTURES_DIR, "service-interactions.json"));
+}
+
 /** A small valid system for engine tests that need only a trigger, a decision and two outcomes. */
 export function minimalSystem(): any {
   return {

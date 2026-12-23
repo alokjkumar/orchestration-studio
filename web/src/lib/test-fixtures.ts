@@ -18,6 +18,39 @@ export function referenceRaw(): any {
   return JSON.parse(referenceText());
 }
 
+const SERVICE_INTERACTIONS_PATH = new URL("../../../tests/fixtures/service-interactions.json", import.meta.url);
+
+/**
+ * The frozen service-interactions fixture: request payloads, a lookup retried on one node,
+ * and a submit retried through a second node that calls the same operation.
+ */
+export function serviceInteractionsRaw(): any {
+  return JSON.parse(readFileSync(SERVICE_INTERACTIONS_PATH, "utf8"));
+}
+
+/** A valid grouping of the fixture's submit attempts (both submit nodes) into one subprocess. */
+export function serviceInteractionsPresentation(): any {
+  return {
+    subprocesses: [
+      {
+        id: "submit-with-retries",
+        label: "Submit with retries",
+        nodes: [
+          "count-submit-attempt",
+          "submit-request",
+          "count-resubmit-attempt",
+          "resubmit-request",
+          "check-submit-readable",
+          "check-submit-accepted",
+          "check-submit-retryable",
+          "check-submit-attempts-left",
+          "check-receipt-present",
+        ],
+      },
+    ],
+  };
+}
+
 export function validated(raw: unknown): SystemDefinition {
   const v = validateSystem(raw);
   if (!v.ok) throw new Error(JSON.stringify(v.errors));

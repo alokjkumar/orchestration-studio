@@ -17,6 +17,7 @@ import type {
   ErrorCode,
   JsonObject,
   JsonValue,
+  MockResponse,
   Node,
   NodeOfType,
   Operand,
@@ -54,8 +55,9 @@ const ACTION_IMPLEMENTATIONS: Record<ActionName, (args: number[]) => number> = {
  * Validate and execute a system definition against one scenario.
  *
  * @param definition raw system definition (e.g. parsed system.json)
- * @param scenario   { input?, mocks? } – mocks are keyed by operation id and
- *                   replace that operation's default response for this run
+ * @param scenario   { input?, mocks? } – mocks are keyed by operation id. A response
+ *                   object replaces that operation's default response for every call;
+ *                   an array of response objects is consumed one entry per call
  */
 export function simulate(definition: unknown, scenario: unknown = {}, options: SimulateOptions = {}): SimulationResult {
   const validation = validateSystem(definition);
@@ -97,14 +99,16 @@ interface Context {
   state: State;
   /** Latest response per operation id, for this run only. */
   responses: Map<string, JsonObject>;
-  mocks: Record<string, JsonObject>;
+  mocks: Record<string, MockResponse>;
+  /** Calls made so far per operation id, for this run only (selects the next sequence entry). */
+  invocations: Map<string, number>;
   components: Map<string, ComponentRef>;
 }
 
 function execute(
   system: SystemDefinition,
   input: ResolvedInput,
-  mocks: Record<string, JsonObject>,
+  mocks: Record<string, MockResponse>,
   maxSteps: number,
   warnings: SimulationResult["warnings"],
 ): SimulationResult {
@@ -114,6 +118,7 @@ function execute(
     state: structuredClone(system.initialState),
     responses: new Map(),
     mocks,
+    invocations: new Map(),
     components: new Map(system.components.map((c) => [c.id, { id: c.id, label: c.label }])),
   };
   const nodes = new Map(system.nodes.map((n) => [n.id, n]));
@@ -257,16 +262,55 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
 
 function executeService(node: NodeOfType<"service">, ctx: Context) {
   const operation = ctx.system.operations.find((o) => o.id === node.operation)!;
-  const fromScenario = Object.hasOwn(ctx.mocks, operation.id);
-  const response = structuredClone(fromScenario ? ctx.mocks[operation.id]! : (operation.response as JsonObject));
+  // Resolve the request first: a request that cannot be resolved is a definition error,
+  // and it neither counts as a call nor consumes a mocked response.
+  const request = node.request ? resolveRequest(node.request, ctx) : undefined;
+
+  const invocation = (ctx.invocations.get(operation.id) ?? 0) + 1;
+  const mock = Object.hasOwn(ctx.mocks, operation.id) ? ctx.mocks[operation.id]! : undefined;
+  let selected: JsonObject;
+  let responseSource: "default" | "scenario" | "sequence";
+  let sequenceLength: number | undefined;
+  if (mock === undefined) {
+    selected = operation.response as JsonObject;
+    responseSource = "default";
+  } else if (Array.isArray(mock)) {
+    // Never repeat the last entry or fall back to the default: running out is a gap in
+    // the scenario, not something the simulated service did.
+    if (invocation > mock.length) {
+      throw new RunError(
+        "MOCK_SEQUENCE_EXHAUSTED",
+        `Operation "${operation.id}" (${operation.label}) was called ${invocation} times, but the scenario's mock sequence has only ${mock.length} ${mock.length === 1 ? "response" : "responses"}.`,
+      );
+    }
+    selected = mock[invocation - 1]!;
+    responseSource = "sequence";
+    sequenceLength = mock.length;
+  } else {
+    selected = mock;
+    responseSource = "scenario";
+  }
+  ctx.invocations.set(operation.id, invocation);
+
+  const response = structuredClone(selected);
   ctx.responses.set(operation.id, response);
   return {
     nodeType: "service" as const,
     target: ctx.components.get(node.target)!,
     operation: { id: operation.id, label: operation.label },
     response: structuredClone(response),
-    responseSource: fromScenario ? ("scenario" as const) : ("default" as const),
+    responseSource,
+    invocation,
+    ...(sequenceLength !== undefined ? { sequenceLength } : {}),
+    ...(request ? { request } : {}),
   };
+}
+
+/** Resolve every request field to a primitive, with the same rules as any other reference. */
+function resolveRequest(request: Record<string, ValueSource>, ctx: Context): Record<string, Operand> {
+  const resolved: Record<string, Operand> = {};
+  for (const [field, source] of Object.entries(request)) resolved[field] = resolveOperand(source, ctx);
+  return resolved;
 }
 
 function writeState(ctx: Context, values: State): StateChange[] {
@@ -416,7 +460,7 @@ type Resolved<T> = { ok: true } & T | { ok: false; error: SimulationError };
 function parseScenario(
   system: SystemDefinition,
   raw: unknown,
-): Resolved<{ input: Record<string, unknown>; mocks: Record<string, JsonObject> }> {
+): Resolved<{ input: Record<string, unknown>; mocks: Record<string, MockResponse> }> {
   // Same safety check as definitions: reserved keys are rejected anywhere.
   const unsafe = findForbiddenKeys(raw);
   const parsed = ScenarioRunSchema.safeParse(raw);
@@ -433,7 +477,7 @@ function parseScenario(
   return {
     ok: true,
     input: structuredClone(parsed.data.input),
-    mocks: structuredClone(parsed.data.mocks) as Record<string, JsonObject>,
+    mocks: structuredClone(parsed.data.mocks) as Record<string, MockResponse>,
   };
 }
 

@@ -46,6 +46,7 @@ export const ERROR_CODES = [
   "TYPE_MISMATCH",
   "UNSAFE_ARITHMETIC",
   "STEP_LIMIT_EXCEEDED",
+  "MOCK_SEQUENCE_EXHAUSTED",
 ] as const;
 
 export const DEFAULT_MAX_STEPS = 100;
@@ -82,6 +83,25 @@ const ValueSourceSchema = z.union([RefSource, LiteralSource], {
 });
 
 const JsonObjectSchema = z.record(z.string(), z.json());
+
+/**
+ * A scenario mock: one response object returned on every call, or an ordered,
+ * non-empty sequence of response objects consumed one per call (see simulator.ts).
+ * Responses are always objects, so the array form cannot be mistaken for a response.
+ */
+const MockSchema = z
+  .union([JsonObjectSchema, z.array(z.json())], {
+    error: () => "must be a response object or a non-empty array of response objects",
+  })
+  .superRefine((mock, ctx) => {
+    if (!Array.isArray(mock)) return;
+    if (mock.length === 0) ctx.addIssue({ code: "custom", message: "a response sequence must contain at least one response" });
+    mock.forEach((response, i) => {
+      if (response === null || typeof response !== "object" || Array.isArray(response)) {
+        ctx.addIssue({ code: "custom", path: [i], message: "each response in a sequence must be a JSON object" });
+      }
+    });
+  });
 
 // ---------------------------------------------------------------------------
 // Nodes
@@ -133,6 +153,11 @@ const ServiceNodeSchema = z.strictObject({
   type: z.literal("service"),
   target: Identifier,
   operation: Identifier,
+  /** Optional request payload: a flat map of field → value, resolved when the call is made. */
+  request: z
+    .record(Identifier, ValueSourceSchema)
+    .refine((request) => Object.keys(request).length > 0, "must declare at least one field")
+    .optional(),
   next: Identifier,
 });
 
@@ -235,7 +260,7 @@ export const SystemSchema = z.strictObject({
 /** The parts of a scenario the simulator needs. Extra keys (name, expect...) are ignored. */
 export const ScenarioRunSchema = z.object({
   input: z.record(z.string(), z.unknown()).default({}),
-  mocks: z.record(Identifier, JsonObjectSchema).default({}),
+  mocks: z.record(Identifier, MockSchema).default({}),
 });
 
 const ExpectationSchema = z
@@ -254,7 +279,7 @@ export const ScenarioSchema = z.strictObject({
   name: Identifier,
   description: z.string().optional(),
   input: z.record(z.string(), z.unknown()).default({}),
-  mocks: z.record(Identifier, JsonObjectSchema).default({}),
+  mocks: z.record(Identifier, MockSchema).default({}),
   expect: ExpectationSchema,
 });
 
@@ -398,6 +423,8 @@ export function nodeTransitions(node: Node): string[] {
 
 function nodeValueSources(node: Node): Array<{ where: string; source: ValueSource }> {
   switch (node.type) {
+    case "service":
+      return Object.entries(node.request ?? {}).map(([field, source]) => ({ where: `request.${field}`, source }));
     case "decision": {
       const out: Array<{ where: string; source: ValueSource }> = [{ where: "condition.left", source: node.condition.left }];
       const right = node.condition.right;

@@ -2,15 +2,23 @@ import { useState } from "react";
 import type { JsonObject, Operation, SystemDefinition } from "../../../engine/types";
 import { componentColor } from "../lib/format";
 import {
+  appendSequenceCall,
   fieldDraftFromValue,
+  fixedFromSequence,
   isMockOverridden,
   isSimpleField,
+  mockSummary,
+  moveSequenceCall,
   overrideFromDefault,
+  removeSequenceCall,
+  replaceSequenceCall,
+  toSequence,
   withMissingRows,
   type FieldDraft,
   type FieldKind,
   type MockDraft,
   type MockField,
+  type ResponseDraft,
   type RunConfig,
 } from "../lib/runConfig";
 
@@ -38,7 +46,7 @@ export function MocksPanel({ system, config, baseline, advanced, problems, onCha
           overridden={isMockOverridden(config, baseline, op.id)}
           advanced={advanced}
           problems={Object.entries(problems)
-            .filter(([where]) => where === `mock.${op.id}` || where.startsWith(`mock.${op.id}.`))
+            .filter(([where]) => where === `mock.${op.id}` || where.startsWith(`mock.${op.id}.`) || where.startsWith(`mock.${op.id}[`))
             .map(([, m]) => m)}
           onChange={(d) => onChange(op.id, d)}
         />
@@ -69,7 +77,8 @@ function OperationCard({
   const open = openChoice ?? draft.mode !== "default";
   const component = system.components.findIndex((c) => c.id === operation.component);
   const defaultResponse = operation.response as JsonObject;
-  const summary = draft.mode === "default" ? "default response" : draft.mode === "json" ? "custom JSON" : "customised";
+  const summary = mockSummary(draft);
+  const asSequence = () => onChange(toSequence(draft, defaultResponse));
 
   return (
     <div className={`op-card ${overridden ? "op-card--overridden" : ""}`}>
@@ -92,35 +101,27 @@ function OperationCard({
           {draft.mode === "default" && (
             <>
               <ResponsePreview response={defaultResponse} />
-              <button className="button button--small" onClick={() => onChange(overrideFromDefault(defaultResponse))}>
-                Customise response
-              </button>
+              <div className="op-card__actions">
+                <button className="button button--small" onClick={() => onChange(overrideFromDefault(defaultResponse))}>
+                  Customise response
+                </button>
+                <button className="link" onClick={asSequence}>
+                  Respond differently on each call
+                </button>
+              </div>
             </>
           )}
 
-          {draft.mode === "fields" && (
-            <FieldsEditor
-              fields={draft.fields}
-              defaultResponse={defaultResponse}
-              advanced={advanced}
-              onChange={(fields) => onChange({ mode: "fields", fields })}
-            />
+          {(draft.mode === "fields" || draft.mode === "json") && (
+            <>
+              <p className="hint">Returned on every call.</p>
+              <ResponseEditor draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
+            </>
           )}
 
-          {draft.mode === "json" &&
-            (advanced ? (
-              <textarea
-                className="mono"
-                rows={5}
-                value={draft.text}
-                onChange={(e) => onChange({ mode: "json", text: e.target.value })}
-                aria-label={`${operation.label} response JSON`}
-              />
-            ) : (
-              <div className="special-value">
-                Custom JSON response <code>{draft.text}</code> <span className="hint">(edit in advanced options)</span>
-              </div>
-            ))}
+          {draft.mode === "sequence" && (
+            <SequenceEditor draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
+          )}
 
           {problems.map((p) => (
             <div key={p} className="field__error">
@@ -133,20 +134,128 @@ function OperationCard({
               <button className="link" onClick={() => onChange({ mode: "default" })}>
                 Use default response
               </button>
-              {advanced && draft.mode === "fields" && (
-                <button className="link" onClick={() => onChange({ mode: "json", text: fieldsToJsonText(draft.fields) })}>
-                  Edit as JSON
-                </button>
-              )}
-              {advanced && draft.mode === "json" && (
-                <button className="link" onClick={() => onChange(jsonToFields(draft.text, defaultResponse) ?? draft)}>
-                  Edit as fields
+              {draft.mode !== "sequence" && (
+                <button className="link" onClick={asSequence}>
+                  Respond differently on each call
                 </button>
               )}
             </div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** One response, edited field by field (or as JSON in advanced mode). */
+function ResponseEditor({
+  draft,
+  defaultResponse,
+  advanced,
+  label,
+  onChange,
+}: {
+  draft: ResponseDraft;
+  defaultResponse: JsonObject;
+  advanced: boolean;
+  label: string;
+  onChange: (d: ResponseDraft) => void;
+}) {
+  return (
+    <>
+      {draft.mode === "fields" && (
+        <FieldsEditor fields={draft.fields} defaultResponse={defaultResponse} advanced={advanced} onChange={(fields) => onChange({ mode: "fields", fields })} />
+      )}
+      {draft.mode === "json" &&
+        (advanced ? (
+          <textarea className="mono" rows={5} value={draft.text} onChange={(e) => onChange({ mode: "json", text: e.target.value })} aria-label={`${label} response JSON`} />
+        ) : (
+          <div className="special-value">
+            Custom JSON response <code>{draft.text}</code> <span className="hint">(edit in advanced options)</span>
+          </div>
+        ))}
+      {advanced && (
+        <div className="op-card__actions">
+          {draft.mode === "fields" && (
+            <button className="link" onClick={() => onChange({ mode: "json", text: fieldsToJsonText(draft.fields) })}>
+              Edit as JSON
+            </button>
+          )}
+          {draft.mode === "json" && (
+            <button className="link" onClick={() => onChange(jsonToFields(draft.text, defaultResponse) ?? draft)}>
+              Edit as fields
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** An ordered list of responses, one per call to the operation. */
+function SequenceEditor({
+  draft,
+  defaultResponse,
+  advanced,
+  label,
+  onChange,
+}: {
+  draft: Extract<MockDraft, { mode: "sequence" }>;
+  defaultResponse: JsonObject;
+  advanced: boolean;
+  label: string;
+  onChange: (d: MockDraft) => void;
+}) {
+  const count = draft.responses.length;
+  return (
+    <div className="mock-sequence">
+      <p className="hint">
+        Each call to this operation, from any step, gets the next response in order. A call after the last response stops the simulation
+        (MOCK_SEQUENCE_EXHAUSTED).
+      </p>
+      {count === 1 && (
+        <p className="hint hint--warning">
+          Only one response: a second call stops the simulation. To return the same response on every call, choose “Use for every call”.
+        </p>
+      )}
+      <ol className="mock-sequence__list">
+        {draft.responses.map((response, i) => (
+          <li key={i} className="mock-sequence__call">
+            <div className="mock-sequence__header">
+              <strong>Call {i + 1}</strong>
+              <span className="mock-sequence__tools">
+                <button className="link" disabled={i === 0} onClick={() => onChange(moveSequenceCall(draft, i, -1))} aria-label={`Move call ${i + 1} earlier`}>
+                  ↑
+                </button>
+                <button className="link" disabled={i === count - 1} onClick={() => onChange(moveSequenceCall(draft, i, 1))} aria-label={`Move call ${i + 1} later`}>
+                  ↓
+                </button>
+                <button
+                  className="link"
+                  disabled={count === 1}
+                  title={count === 1 ? "A sequence needs at least one response" : undefined}
+                  onClick={() => onChange(removeSequenceCall(draft, i))}
+                >
+                  remove
+                </button>
+                <button className="link" onClick={() => onChange(fixedFromSequence(draft, i))} title={`Keep only call ${i + 1}'s response and return it on every call`}>
+                  Use for every call
+                </button>
+              </span>
+            </div>
+            <ResponseEditor
+              draft={response}
+              defaultResponse={defaultResponse}
+              advanced={advanced}
+              label={`${label} call ${i + 1}`}
+              onChange={(r) => onChange(replaceSequenceCall(draft, i, r))}
+            />
+          </li>
+        ))}
+      </ol>
+      <button className="button button--small" onClick={() => onChange(appendSequenceCall(draft, defaultResponse))}>
+        + Add call {count + 1}
+      </button>
     </div>
   );
 }
@@ -305,7 +414,7 @@ function fieldsToJsonText(fields: MockField[]): string {
   return JSON.stringify(obj, null, 2);
 }
 
-function jsonToFields(text: string, defaultResponse: JsonObject): MockDraft | null {
+function jsonToFields(text: string, defaultResponse: JsonObject): ResponseDraft | null {
   try {
     const value = JSON.parse(text);
     if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
