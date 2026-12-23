@@ -328,3 +328,52 @@ describe("scenario files", () => {
     expect(result.status === "error" && result.error.code).toBe("INVALID_SCENARIO");
   });
 });
+
+describe("events and wait nodes", () => {
+  const withWait = (extra: (s: any) => void = () => {}) => {
+    const s = minimalSystem();
+    s.events = [{ id: "signal", label: "Signal", payload: { ok: { type: "boolean", label: "OK" } } }];
+    s.nodes[0].next = "wait";
+    s.nodes.push({ id: "wait", type: "wait", label: "Wait", event: "signal", next: "check" });
+    extra(s);
+    return validateSystem(s);
+  };
+  const errorsOf = (v: ReturnType<typeof validateSystem>) => (v.ok ? [] : v.errors);
+
+  it("accepts a wait node on a declared event", () => {
+    const v = withWait();
+    expect(errorsOf(v)).toEqual([]);
+    expect(v.warnings).toEqual([]);
+  });
+
+  it("rejects a wait node on an undeclared event", () => {
+    expect(errorsOf(withWait((s) => (s.nodes.at(-1).event = "nope")))).toEqual([{ path: "nodes[4] (wait).event", message: 'unknown event "nope"' }]);
+  });
+
+  it("rejects malformed and duplicate event declarations", () => {
+    expect(errorsOf(withWait((s) => s.events.push({ id: "signal", label: "Again" })))).toEqual([{ path: "events", message: 'duplicate event id "signal"' }]);
+    expect(errorsOf(withWait((s) => (s.events[0].payload.ok.type = "object")))[0]?.path).toBe("events[0].payload.ok.type");
+    expect(errorsOf(withWait((s) => (s.events[0].payload.ok.default = "yes")))[0]?.path).toBe("events[0].payload.ok.default");
+    expect(errorsOf(withWait((s) => (s.events[0].extra = 1)))[0]?.path).toBe("events[0]");
+  });
+
+  it("checks events.* references against the declared payload", () => {
+    const refTo = (ref: string) =>
+      errorsOf(withWait((s) => (s.nodes.find((n: any) => n.id === "check").condition = { left: { ref }, op: "eq", right: { value: true } })));
+    expect(refTo("events.signal.ok")).toEqual([]);
+    expect(refTo("events.nope.ok")).toEqual([{ path: "nodes[1] (check).condition.left", message: 'event "nope" is not declared' }]);
+    expect(refTo("events.signal.missing")).toEqual([{ path: "nodes[1] (check).condition.left", message: 'event "signal" has no payload field "missing"' }]);
+    expect(refTo("events.signal")).toEqual([{ path: "nodes[1] (check).condition.left", message: 'reference "events.signal" must address a payload field' }]);
+    expect(refTo("events.signal.ok.deeper")).toEqual([{ path: "nodes[1] (check).condition.left", message: 'payload field "ok" is a primitive and has no nested path' }]);
+  });
+
+  it("scenario expectations: exactly one of outcome, error or suspended", () => {
+    const v = withWait();
+    if (!v.ok) throw new Error("invalid");
+    const file = (expect: unknown) => validateScenarioFile(v.system, { scenarios: [{ name: "s", expect }] });
+    expect(file({ suspended: { node: "wait" } }).ok).toBe(true);
+    expect(file({}).ok).toBe(false);
+    expect(file({ error: { code: "UNEXPECTED_EVENT" }, suspended: { node: "wait" } }).ok).toBe(false);
+    expect(file({ error: { code: "STALE_CHECKPOINT" } }).ok).toBe(true);
+  });
+});

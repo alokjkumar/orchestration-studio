@@ -21,7 +21,7 @@ import type {
 // Supported vocabulary. Extending the engine starts here.
 // ---------------------------------------------------------------------------
 
-export const NODE_TYPES = ["trigger", "service", "decision", "action", "stateUpdate", "outcome"] as const;
+export const NODE_TYPES = ["trigger", "service", "decision", "action", "stateUpdate", "wait", "outcome"] as const;
 export const OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "hasType"] as const;
 /**
  * Type names accepted on the right of "hasType". "missing" means the referenced
@@ -29,7 +29,7 @@ export const OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "hasType"
  */
 export const VALUE_TYPES = ["number", "string", "boolean", "null", "missing"] as const;
 export const INPUT_TYPES = ["string", "integer", "number", "boolean"] as const;
-export const REFERENCE_SCOPES = ["input", "state", "responses"] as const;
+export const REFERENCE_SCOPES = ["input", "state", "responses", "events"] as const;
 
 /** Supported actions and their arity. Implementations live in simulator.ts. */
 export const ACTIONS = {
@@ -47,6 +47,10 @@ export const ERROR_CODES = [
   "UNSAFE_ARITHMETIC",
   "STEP_LIMIT_EXCEEDED",
   "MOCK_SEQUENCE_EXHAUSTED",
+  "UNEXPECTED_EVENT",
+  "INVALID_EVENT",
+  "INVALID_CHECKPOINT",
+  "STALE_CHECKPOINT",
 ] as const;
 
 export const DEFAULT_MAX_STEPS = 100;
@@ -189,6 +193,14 @@ const StateUpdateNodeSchema = z.strictObject({
   next: Identifier,
 });
 
+/** Suspends the run until the named event is delivered (see resume() in simulator.ts). */
+const WaitNodeSchema = z.strictObject({
+  ...nodeBase,
+  type: z.literal("wait"),
+  event: Identifier,
+  next: Identifier,
+});
+
 const OutcomeNodeSchema = z.strictObject({
   ...nodeBase,
   type: z.literal("outcome"),
@@ -198,7 +210,7 @@ const OutcomeNodeSchema = z.strictObject({
 
 export const NodeSchema = z.discriminatedUnion(
   "type",
-  [TriggerNodeSchema, ServiceNodeSchema, DecisionNodeSchema, ActionNodeSchema, StateUpdateNodeSchema, OutcomeNodeSchema],
+  [TriggerNodeSchema, ServiceNodeSchema, DecisionNodeSchema, ActionNodeSchema, StateUpdateNodeSchema, WaitNodeSchema, OutcomeNodeSchema],
   {
     error: (issue) => {
       const input = issue.input as { type?: unknown } | undefined;
@@ -241,6 +253,19 @@ const InputFieldSchema = z
     }
   });
 
+/**
+ * An external event a wait node can receive. Its payload is a flat map of typed
+ * primitive fields (same shape as input fields). Every declared field is required
+ * when the event is delivered; "default" only pre-fills forms and is never applied
+ * by the engine.
+ */
+const EventDeclarationSchema = z.strictObject({
+  id: Identifier,
+  label: Label,
+  description: z.string().optional(),
+  payload: z.record(Identifier, InputFieldSchema).default({}),
+});
+
 export const SystemSchema = z.strictObject({
   id: Identifier,
   name: Label,
@@ -250,6 +275,7 @@ export const SystemSchema = z.strictObject({
   operations: z.array(OperationSchema).default([]),
   input: z.record(Identifier, InputFieldSchema).default({}),
   initialState: z.record(Identifier, PrimitiveSchema).default({}),
+  events: z.array(EventDeclarationSchema).default([]),
   nodes: z.array(NodeSchema).min(1, "must contain at least one node"),
 });
 
@@ -257,22 +283,34 @@ export const SystemSchema = z.strictObject({
 // Scenarios
 // ---------------------------------------------------------------------------
 
+/**
+ * An event delivered to a suspended run: { event, payload? }. The payload's contents
+ * are checked against the event's declaration when it is delivered, not here, so a
+ * scenario can deliberately send a malformed event and expect INVALID_EVENT.
+ */
+export const DeliveredEventSchema = z.strictObject({
+  event: Identifier,
+  payload: z.record(z.string(), z.unknown()).default({}),
+});
+
 /** The parts of a scenario the simulator needs. Extra keys (name, expect...) are ignored. */
 export const ScenarioRunSchema = z.object({
   input: z.record(z.string(), z.unknown()).default({}),
   mocks: z.record(Identifier, MockSchema).default({}),
+  events: z.array(DeliveredEventSchema).default([]),
 });
 
 const ExpectationSchema = z
   .strictObject({
     outcome: z.strictObject({ result: z.string().min(1), reason: z.string().nullable().optional() }).optional(),
     error: z.strictObject({ code: z.enum(ERROR_CODES) }).optional(),
+    suspended: z.strictObject({ node: Identifier }).optional(),
     state: z.record(Identifier, PrimitiveSchema).optional(),
     visited: z.array(Identifier).optional(),
     notVisited: z.array(Identifier).optional(),
   })
-  .refine((e) => (e.outcome === undefined) !== (e.error === undefined), {
-    message: 'must specify exactly one of "outcome" or "error"',
+  .refine((e) => [e.outcome, e.error, e.suspended].filter((x) => x !== undefined).length === 1, {
+    message: 'must specify exactly one of "outcome", "error" or "suspended"',
   });
 
 export const ScenarioSchema = z.strictObject({
@@ -280,6 +318,7 @@ export const ScenarioSchema = z.strictObject({
   description: z.string().optional(),
   input: z.record(z.string(), z.unknown()).default({}),
   mocks: z.record(Identifier, MockSchema).default({}),
+  events: z.array(DeliveredEventSchema).default([]),
   expect: ExpectationSchema,
 });
 
@@ -322,6 +361,8 @@ export function validateScenarioFile(system: SystemDefinition, raw: unknown): Sc
   const errors: ValidationIssue[] = [];
   const nodeIds = new Set(system.nodes.map((n) => n.id));
   const operationIds = new Set(system.operations.map((o) => o.id));
+  const eventIds = new Set(system.events.map((e) => e.id));
+  const waitNodeIds = new Set(system.nodes.flatMap((n) => (n.type === "wait" ? [n.id] : [])));
   const outcomeResults = new Set(system.nodes.flatMap((n) => (n.type === "outcome" ? [n.result] : [])));
   const seenNames = new Set<string>();
 
@@ -333,7 +374,13 @@ export function validateScenarioFile(system: SystemDefinition, raw: unknown): Sc
     for (const op of Object.keys(scenario.mocks)) {
       if (!operationIds.has(op)) errors.push({ path: `${at}.mocks.${op}`, message: `unknown operation "${op}"` });
     }
+    scenario.events.forEach((event, j) => {
+      if (!eventIds.has(event.event)) errors.push({ path: `${at}.events[${j}].event`, message: `unknown event "${event.event}"` });
+    });
     const { expect } = scenario;
+    if (expect.suspended && !waitNodeIds.has(expect.suspended.node)) {
+      errors.push({ path: `${at}.expect.suspended.node`, message: `"${expect.suspended.node}" is not a wait node` });
+    }
     if (expect.outcome && !outcomeResults.has(expect.outcome.result)) {
       errors.push({
         path: `${at}.expect.outcome.result`,
@@ -457,7 +504,9 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
   const componentIds = findDuplicates(system.components.map((c) => c.id), "components", "component");
   const operationIds = findDuplicates(system.operations.map((o) => o.id), "operations", "operation");
   const nodeIds = findDuplicates(system.nodes.map((n) => n.id), "nodes", "node");
+  findDuplicates(system.events.map((e) => e.id), "events", "event");
   const operations = new Map(system.operations.map((o) => [o.id, o]));
+  const events = new Map(system.events.map((e) => [e.id, e]));
 
   system.operations.forEach((op, i) => {
     if (!componentIds.has(op.component)) add(`operations[${i}].component`, `unknown component "${op.component}"`);
@@ -503,6 +552,9 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
       case "stateUpdate":
         for (const key of Object.keys(node.set)) checkStateKey(`${at}.set.${key}`, key);
         break;
+      case "wait":
+        if (!events.has(node.event)) add(`${at}.event`, `unknown event "${node.event}"`);
+        break;
       default:
         break;
     }
@@ -520,6 +572,12 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
       } else if (scope === "responses") {
         if (!operationIds.has(first)) add(path, `operation "${first}" is not declared`);
         if (rest.length === 0) add(path, `reference "${source.ref}" must address a field inside the response`);
+      } else if (scope === "events") {
+        const event = events.get(first);
+        if (!event) add(path, `event "${first}" is not declared`);
+        else if (rest.length === 0) add(path, `reference "${source.ref}" must address a payload field`);
+        else if (!Object.hasOwn(event.payload, rest[0]!)) add(path, `event "${first}" has no payload field "${rest[0]}"`);
+        else if (rest.length > 1) add(path, `payload field "${rest[0]}" is a primitive and has no nested path`);
       }
     }
   });
@@ -544,3 +602,59 @@ function findUnreachableNodes(system: SystemDefinition): ValidationWarning[] {
     .map((n) => ({ code: "UNREACHABLE_NODE" as const, nodeId: n.id, message: `node "${n.id}" is not reachable from the trigger` }));
 }
 
+
+// ---------------------------------------------------------------------------
+// Checkpoints (suspended runs)
+// ---------------------------------------------------------------------------
+
+/**
+ * JSON with object keys sorted at every level. Two definitions with the same
+ * canonical JSON are the same definition, whatever their key order or formatting.
+ */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value).sort()) out[key] = sortKeys((value as Record<string, unknown>)[key]);
+  return out;
+}
+
+const TraceEntryShapeSchema = z.looseObject({
+  step: z.number().int().positive(),
+  nodeId: Identifier,
+  nodeType: z.enum([...NODE_TYPES, "resume"]),
+  stateChanges: z.array(z.json()),
+  transition: z.union([z.null(), z.strictObject({ via: z.enum(["next", "onTrue", "onFalse"]), to: Identifier })]),
+  operation: z.looseObject({ id: Identifier }).optional(),
+  event: z.looseObject({ id: Identifier }).optional(),
+  payload: JsonObjectSchema.optional(),
+});
+
+/**
+ * The structure of a checkpoint. Structure alone is not enough: resume() also checks
+ * that the checkpoint matches the definition and is internally consistent.
+ */
+export const CheckpointSchema = z.strictObject({
+  version: z.literal(1),
+  systemId: Identifier,
+  definition: z.string(),
+  run: z.strictObject({
+    input: z.record(Identifier, PrimitiveSchema),
+    mocks: z.record(Identifier, MockSchema),
+    maxSteps: z.number().int().positive(),
+  }),
+  state: z.record(Identifier, PrimitiveSchema),
+  responses: z.record(Identifier, JsonObjectSchema),
+  events: z.record(Identifier, JsonObjectSchema),
+  invocations: z.record(Identifier, z.number().int().positive()),
+  trace: z.array(TraceEntryShapeSchema).min(1),
+  stateChanges: z.array(
+    z.strictObject({ step: z.number().int().positive(), nodeId: Identifier, key: Identifier, before: PrimitiveSchema, after: PrimitiveSchema }),
+  ),
+  step: z.number().int().positive(),
+  waitingAt: Identifier,
+});

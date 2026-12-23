@@ -29,6 +29,9 @@
   --t-action: #6b3fa0;
   --t-stateUpdate: #0f766e;
   --t-outcome: #1c2330;
+  --t-wait: #8a5a00;
+  --waiting: #c07a00;
+  --waiting-soft: #fff4dc;
 
   /* Component palette (by definition order). */
   --component-0: #2563a8;
@@ -1606,4 +1609,181 @@ textarea {
   margin-left: 0;
   background: var(--surface, #fff);
   box-shadow: 0 0 0 2px var(--warn-soft);
+}
+
+/* Asynchronous execution: wait nodes, suspended and resumed runs ----------- */
+
+.legend__type--wait {
+  color: var(--t-wait);
+}
+.wf-node--wait {
+  --type: var(--t-wait);
+  border-style: dashed;
+  border-left-style: solid;
+  background: color-mix(in srgb, var(--t-wait) 4%, white);
+}
+.wf-node.is-waiting {
+  box-shadow: 0 0 0 3px var(--waiting), 0 3px 10px rgba(192, 122, 0, 0.3);
+  animation: wf-waiting 1.8s ease-in-out infinite;
+}
+@keyframes wf-waiting {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--waiting) 45%, transparent), 0 3px 10px rgba(192, 122, 0, 0.3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-node.is-waiting {
+    animation: none;
+  }
+}
+.wf-node__waiting {
+  margin-left: auto;
+  background: var(--waiting);
+  color: white;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+.wf-node__resumed {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-wait);
+}
+
+.result-card--suspended {
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+  border-left: 5px solid var(--waiting);
+  background: var(--waiting-soft);
+}
+.result-card--suspended .result-card__kicker,
+.result-card--suspended .result-card__value {
+  color: var(--t-wait);
+}
+.banner--waiting .banner__value {
+  color: var(--t-wait);
+}
+
+.trace__row--wait .trace__type,
+.trace__row--resume .trace__type {
+  color: var(--t-wait);
+}
+.trace__lifecycle .trace__row {
+  background: var(--waiting-soft);
+  border-top: 1px dashed color-mix(in srgb, var(--waiting) 50%, white);
+}
+.trace__lifecycle .trace__step {
+  background: color-mix(in srgb, var(--waiting) 25%, white);
+}
+.trace__row--waiting {
+  cursor: default;
+  color: var(--t-wait);
+  background: var(--waiting-soft);
+}
+
+.badge--resumed {
+  background: var(--waiting-soft);
+  color: var(--t-wait);
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+}
+.button--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.button--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, black);
+}
+
+.inject-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inject-card__kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--t-wait);
+}
+.inject-card__title {
+  font-weight: 650;
+}
+.inject-card__rejection {
+  padding: 6px 8px;
+  border-left: 4px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+}
+.inject-card .field {
+  margin: 0;
+}
+.inject-card--compact {
+  margin: 0;
+  box-shadow: 0 4px 16px rgba(20, 30, 50, 0.15);
+  min-width: 260px;
+  max-width: 340px;
+}
+.presenter-inject {
+  position: absolute;
+  right: 64px; /* beside the zoom controls; the node card uses the bottom-left corner */
+  bottom: 16px;
+  z-index: 5;
+}
+
+.continuation-bar {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.continuation-bar--compact {
+  margin: 0;
+  font-size: 14px;
+}
+
+.event-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.event-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+.event-card__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.event-card__head .link {
+  margin-left: auto;
+}
+.event-card__n {
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 0 7px;
+}
+.event-card__empty {
+  font-size: 13px;
 }

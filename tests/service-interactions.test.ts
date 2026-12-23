@@ -27,7 +27,7 @@ function callsPerNode(result: SimulationResult, operation: string): Record<strin
 }
 
 function outcomeOf(result: SimulationResult) {
-  return result.status === "completed" ? { result: result.outcome.result, reason: result.outcome.reason } : { error: result.error.code };
+  return result.status === "completed" ? { result: result.outcome.result, reason: result.outcome.reason } : result.status === "error" ? { error: result.error.code } : { suspended: result.waiting.nodeId };
 }
 
 function deepFreeze<T>(value: T): T {

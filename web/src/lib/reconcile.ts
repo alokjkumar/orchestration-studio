@@ -15,7 +15,9 @@
 import type { JsonObject, ScenarioDefinition, SystemDefinition } from "../../../engine/types";
 import { matchesInputType } from "../../../engine/schema";
 import {
+  areEventsOverridden,
   configFromScenario,
+  type EventDraft,
   inputValue,
   isInputOverridden,
   isMockOverridden,
@@ -48,7 +50,7 @@ export function reconcile(
 ): Reconciled {
   const baseline = configFromScenario(next.system, next.scenario);
   const notices: Notice[] = [];
-  const config: RunConfig = { inputs: {}, extraInputs: { ...baseline.extraInputs }, mocks: {} };
+  const config: RunConfig = { inputs: {}, extraInputs: { ...baseline.extraInputs }, mocks: {}, events: baseline.events };
   const keepOverrides = !options.discardOverrides;
 
   // Inputs -------------------------------------------------------------------
@@ -106,7 +108,18 @@ export function reconcile(
     );
   }
 
-  // Announce reloaded scenario values (only for fields the user had not overridden).
+  // Scenario events ------------------------------------------------------------
+  // An edited event list is kept while every event in it is still declared (payload
+  // drafts are re-shaped to the current declaration); otherwise it is discarded.
+  if (keepOverrides && areEventsOverridden(previous.config, previous.baseline)) {
+    const missing = previous.config.events.filter((e) => !next.system.events.some((d) => d.id === e.event)).map((e) => e.event);
+    if (missing.length === 0) {
+      config.events = previous.config.events.map((draft) => reshapeEvent(draft, next.system));
+    } else {
+      notices.push({ kind: "discarded", message: `Your scenario events were discarded: ${[...new Set(missing)].map((id) => `"${id}"`).join(", ")} is no longer declared.` });
+    }
+  }
+
   // Announce reloaded scenario values (only for fields the user had not overridden). When
   // overrides are discarded the caller has switched scenario, so "reloaded" would mislead.
   if (keepOverrides) {
@@ -141,5 +154,14 @@ function scenarioValueChanges(
     if (!previous.system.operations.some((o) => o.id === op.id) || isMockOverridden(previous.config, previous.baseline, op.id)) continue;
     if (!sameDraft(previous.baseline.mocks[op.id], baseline.mocks[op.id])) changed.push(op.label);
   }
+  if (!areEventsOverridden(previous.config, previous.baseline) && !sameDraft(previous.baseline.events, baseline.events)) changed.push("scenario events");
   return changed;
+}
+
+/** Keep the user's payload values for fields that are still declared; new fields start omitted. */
+function reshapeEvent(draft: EventDraft, system: SystemDefinition): EventDraft {
+  const declaration = system.events.find((e) => e.id === draft.event)!;
+  const payload: EventDraft["payload"] = {};
+  for (const key of Object.keys(declaration.payload)) payload[key] = draft.payload[key] ?? { mode: "omitted" };
+  return { event: draft.event, payload, extraPayload: { ...draft.extraPayload } };
 }

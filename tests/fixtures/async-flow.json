@@ -1,0 +1,87 @@
+{
+  "id": "async-flow",
+  "name": "Async flow (framework fixture)",
+  "description": "FROZEN framework fixture. A submission that suspends for an approval event (which may ask for a resubmission, so the same event is awaited again) and then for a second signal. Generic: no business terms.",
+  "maxSteps": 60,
+  "components": [
+    { "id": "orchestrator", "label": "Orchestrator" },
+    { "id": "submit-service", "label": "Submit Service" }
+  ],
+  "operations": [
+    { "id": "submit", "component": "submit-service", "label": "Submit", "response": { "status": "accepted", "ref": "R-1" } }
+  ],
+  "input": {
+    "subjectId": { "type": "string", "label": "Subject ID", "default": "S-1" }
+  },
+  "initialState": { "status": "received", "reason": null, "rounds": 0, "approvalRef": null },
+  "events": [
+    {
+      "id": "approvalReceived",
+      "label": "Approval received",
+      "payload": {
+        "decision": { "type": "string", "label": "Decision", "default": "approved" },
+        "ref": { "type": "string", "label": "Reference", "default": "A-1" }
+      }
+    },
+    {
+      "id": "secondSignal",
+      "label": "Second signal",
+      "payload": { "ok": { "type": "boolean", "label": "OK", "default": true } }
+    },
+    { "id": "unusedSignal", "label": "Unused signal" }
+  ],
+  "nodes": [
+    { "id": "start", "type": "trigger", "label": "Start", "component": "orchestrator", "next": "submit" },
+    {
+      "id": "submit", "type": "service", "label": "Submit", "component": "orchestrator",
+      "target": "submit-service", "operation": "submit",
+      "request": { "subjectId": { "ref": "input.subjectId" }, "round": { "ref": "state.rounds" } },
+      "next": "await-approval"
+    },
+    { "id": "await-approval", "type": "wait", "label": "Wait for approval", "component": "orchestrator", "event": "approvalReceived", "next": "record-approval" },
+    {
+      "id": "record-approval", "type": "stateUpdate", "label": "Record approval reference", "component": "orchestrator",
+      "set": { "approvalRef": { "ref": "events.approvalReceived.ref" } }, "next": "check-retry"
+    },
+    {
+      "id": "check-retry", "type": "decision", "label": "Resubmission requested?", "component": "orchestrator",
+      "condition": { "left": { "ref": "events.approvalReceived.decision" }, "op": "eq", "right": { "value": "retry" } },
+      "onTrue": "count-round", "onFalse": "check-approved"
+    },
+    {
+      "id": "count-round", "type": "action", "label": "Count round", "component": "orchestrator",
+      "action": "add", "args": [{ "ref": "state.rounds" }, { "value": 1 }], "assignTo": "rounds", "next": "check-rounds"
+    },
+    {
+      "id": "check-rounds", "type": "decision", "label": "Rounds left?", "component": "orchestrator",
+      "condition": { "left": { "ref": "state.rounds" }, "op": "lt", "right": { "value": 3 } },
+      "onTrue": "submit", "onFalse": "fail-too-many"
+    },
+    {
+      "id": "check-approved", "type": "decision", "label": "Approved?", "component": "orchestrator",
+      "condition": { "left": { "ref": "events.approvalReceived.decision" }, "op": "eq", "right": { "value": "approved" } },
+      "onTrue": "await-signal", "onFalse": "mark-declined"
+    },
+    { "id": "await-signal", "type": "wait", "label": "Wait for second signal", "component": "orchestrator", "event": "secondSignal", "next": "check-signal" },
+    {
+      "id": "check-signal", "type": "decision", "label": "Signal OK?", "component": "orchestrator",
+      "condition": { "left": { "ref": "events.secondSignal.ok" }, "op": "eq", "right": { "value": true } },
+      "onTrue": "mark-completed", "onFalse": "mark-declined"
+    },
+    {
+      "id": "mark-completed", "type": "stateUpdate", "label": "Mark completed", "component": "orchestrator",
+      "set": { "status": { "value": "completed" } }, "next": "completed"
+    },
+    {
+      "id": "mark-declined", "type": "stateUpdate", "label": "Mark declined", "component": "orchestrator",
+      "set": { "status": { "value": "declined" }, "reason": { "value": "declined" } }, "next": "declined"
+    },
+    {
+      "id": "fail-too-many", "type": "stateUpdate", "label": "Too many rounds", "component": "orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "too_many_rounds" } }, "next": "failed"
+    },
+    { "id": "completed", "type": "outcome", "label": "Completed", "result": "completed" },
+    { "id": "declined", "type": "outcome", "label": "Declined", "result": "declined", "reason": { "ref": "state.reason" } },
+    { "id": "failed", "type": "outcome", "label": "Failed", "result": "failed", "reason": { "ref": "state.reason" } }
+  ]
+}

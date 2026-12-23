@@ -20,15 +20,19 @@ export function OutcomeBanner({
   modified,
   onReset,
   canReset,
+  extra,
 }: {
   run: RunState;
   scenario: ScenarioDefinition | null;
   modified: boolean;
   onReset: () => void;
   canReset: boolean;
+  /** E.g. the "Resumed · Restart simulation" bar. */
+  extra?: ReactNode;
 }) {
   let body: ReactNode;
   let tone = "neutral";
+  let kicker = "Outcome";
   switch (run.kind) {
     case "none":
       body = <span className="banner__muted">No simulation</span>;
@@ -49,6 +53,15 @@ export function OutcomeBanner({
           <>
             <span className="banner__value">Simulation error</span>
             <span className="banner__reason">{result.error.message}</span>
+          </>
+        );
+      } else if (result.status === "suspended") {
+        tone = "waiting";
+        kicker = "Waiting";
+        body = (
+          <>
+            <span className="banner__value">⏸ {result.waiting.event.label}</span>
+            <span className="banner__reason">at {result.waiting.label}</span>
           </>
         );
       } else {
@@ -74,8 +87,9 @@ export function OutcomeBanner({
   }
   return (
     <div className={`banner banner--${tone}`} role="status" aria-live="polite">
-      <span className="banner__kicker">Outcome</span>
+      <span className="banner__kicker">{kicker}</span>
       {body}
+      {extra}
       {modified && (
         <span className="banner__modified">
           <span className="badge badge--edited">Modified</span>

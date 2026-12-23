@@ -35,6 +35,15 @@ export function loadServiceInteractionsSystem(): any {
   return loadJson(join(FIXTURES_DIR, "service-interactions.json"));
 }
 
+/**
+ * A fresh copy of the frozen async-flow fixture: a submission that suspends for an
+ * approval event (which can ask for a resubmission, so the same event is awaited
+ * again, at most 3 rounds) and then for a second signal.
+ */
+export function loadAsyncFlowSystem(): any {
+  return loadJson(join(FIXTURES_DIR, "async-flow.json"));
+}
+
 /** A small valid system for engine tests that need only a trigger, a decision and two outcomes. */
 export function minimalSystem(): any {
   return {

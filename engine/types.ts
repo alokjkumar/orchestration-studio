@@ -6,6 +6,7 @@
 import type { z } from "zod";
 import type {
   ACTION_NAMES,
+  DeliveredEventSchema,
   ERROR_CODES,
   INPUT_TYPES,
   NodeSchema,
@@ -27,6 +28,7 @@ export type NodeOfType<T extends NodeType> = Extract<Node, { type: T }>;
 export type Component = SystemDefinition["components"][number];
 export type Operation = SystemDefinition["operations"][number];
 export type InputField = SystemDefinition["input"][string];
+export type EventDeclaration = SystemDefinition["events"][number];
 export type InputType = (typeof INPUT_TYPES)[number];
 export type Operator = (typeof OPERATORS)[number];
 export type ActionName = (typeof ACTION_NAMES)[number];
@@ -43,6 +45,8 @@ export type ScenarioRun = z.input<typeof ScenarioRunSchema>;
 export type MockResponse = JsonObject | JsonObject[];
 export type ScenarioDefinition = z.output<typeof ScenarioSchema>;
 export type ScenarioExpectation = ScenarioDefinition["expect"];
+/** An event delivered to a suspended run (a scenario event, or one passed to resume()). */
+export type DeliveredEvent = z.input<typeof DeliveredEventSchema>;
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -127,7 +131,23 @@ export type TraceEntry =
   | (TraceEntryBase & { nodeType: "decision"; left: Operand; op: Operator; right: Operand; result: boolean })
   | (TraceEntryBase & { nodeType: "action"; action: ActionName; args: Operand[]; result: number; assignTo: string })
   | (TraceEntryBase & { nodeType: "stateUpdate" })
+  /**
+   * A wait node's VISIT: the run reached the node and suspended. transition is null.
+   * This is the only entry that counts as an execution of the wait node.
+   */
+  | (TraceEntryBase & { nodeType: "wait"; event: EventRef })
+  /**
+   * A LIFECYCLE entry, not a node visit: the suspended run at `nodeId` (a wait node)
+   * received its event and continued. It consumes a step and carries the outgoing
+   * transition, but it is not a second execution of the wait node (see isNodeVisit()).
+   */
+  | (TraceEntryBase & { nodeType: "resume"; lifecycle: true; event: EventRef; payload: JsonObject; suspendedAtStep: number })
   | (TraceEntryBase & { nodeType: "outcome"; result: string; reason: string | null });
+
+export interface EventRef {
+  id: string;
+  label: string;
+}
 
 /** Flattened state change with its position in the execution. */
 export interface RecordedStateChange extends StateChange {
@@ -169,9 +189,50 @@ interface SimulationResultBase {
   steps: number;
 }
 
+/** Where a suspended run is waiting. */
+export interface Waiting {
+  nodeId: string;
+  label: string;
+  event: EventRef;
+}
+
+/**
+ * Everything needed to continue a suspended run: plain JSON, owned by the engine.
+ * Callers treat it as opaque and pass it back to resume() unchanged.
+ */
+export interface Checkpoint {
+  version: 1;
+  systemId: string;
+  /** Canonical JSON of the validated definition the run was started with (staleness check). */
+  definition: string;
+  /** The run's resolved input, scenario mocks and step limit, fixed for the whole execution. */
+  run: { input: ResolvedInput; mocks: Record<string, MockResponse>; maxSteps: number };
+  state: State;
+  /** Latest response per operation id. */
+  responses: Record<string, JsonObject>;
+  /** Latest payload per event id. */
+  events: Record<string, JsonObject>;
+  /** Calls made so far per operation id. */
+  invocations: Record<string, number>;
+  trace: TraceEntry[];
+  stateChanges: RecordedStateChange[];
+  /** Steps used so far (equals trace.length). */
+  step: number;
+  /** The wait node the run is suspended at. */
+  waitingAt: string;
+}
+
 export type SimulationResult =
   | (SimulationResultBase & { status: "completed"; outcome: Outcome })
-  | (SimulationResultBase & { status: "error"; error: SimulationError });
+  | (SimulationResultBase & { status: "error"; error: SimulationError })
+  /** finalState is the state at the suspension. */
+  | (SimulationResultBase & { status: "suspended"; waiting: Waiting; checkpoint: Checkpoint });
+
+/**
+ * The result of resume(). A rejected event changes nothing: the same checkpoint can be
+ * resumed again (with a corrected event, or a different one to explore another path).
+ */
+export type ResumeResult = { accepted: true; result: SimulationResult } | { accepted: false; rejection: SimulationError };
 
 export interface SimulateOptions {
   /** Overrides the definition's maxSteps. */

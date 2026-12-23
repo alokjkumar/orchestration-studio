@@ -29,10 +29,10 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 
 - `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `ACTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation and produces unreachable-node warnings.
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
-- `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`. Per-run context (state, latest responses, per-operation invocation counters) is created inside each `simulate()` call, so nothing carries over between runs.
+- `engine/simulator.ts` holds `simulate()` and `resume()` (both pure, deterministic), `checkExpectations()` and `isNodeVisit()`. Per-run context (state, latest responses and event payloads, per-operation invocation counters) is created inside each `simulate()` call, so nothing carries over between runs. A suspended run's context travels only in its plain-JSON checkpoint, which `resume()` checks for staleness and consistency before continuing.
 - `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `presentation.json` (business-level subprocess groupings, display only) and `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
 - `scripts/simulate.ts` is the CLI. It is the only non-test code that does file I/O.
-- `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `checkExpectations` and `nodeTransitions` from the engine and only maps their output to the screen.
+- `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `resume`, `checkExpectations`, `isNodeVisit` and `nodeTransitions` from the engine and only maps their output to the screen.
   - `web/src/lib/` holds pure, unit-tested modules:
     - `discovery` turns raw files into system entries;
     - `graph` and `layout` build the diagram;
@@ -40,7 +40,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
       - operation-level `invocation` (run-wide; selects sequence entries);
       - node-level runs;
       - the runs of the service nodes behind a call stub or subprocess call;
-    - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes;
+    - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes. `session` also holds a **continuation** (a run resumed with injected events), which any definition, scenario-file or configuration change discards with a notice;
     - `presentation` validates `presentation.json` against the definition; `collapse` turns the graph into its presented form (collapsed subprocesses, merged exits) and lifts the execution overlay onto it; `swimlanes` places nodes by owning component and service calls as stubs in the target's lane;
     - `viewState` holds per-mode view preferences (never simulation state).
   - `web/src/lib/sources.ts` is the only Vite-specific code: it loads `systems/*/{system,scenarios,presentation}.json` as raw text through `import.meta.glob`. `web/vite.config.ts` adds `systems/` to the dev server's watcher.
@@ -58,7 +58,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - **No business logic in `web/`.** The frontend never evaluates conditions, branches or outcomes itself, and never special-cases a particular system, outcome or field name. Everything system-specific comes from the definition.
 - **Out of scope:**
   - backend or server, database, external integrations, real money, embedded AI;
-  - async processing, engine-level retry policies (retry loops in definitions are supported), parallel execution, real-time simulation, event queues and virtual clocks, input- or request-dependent mock responses, persistent state across runs;
+  - async processing beyond suspend/resume at a wait node for one declared event (no wait timeouts, "any of" waits, buffered early events, correlation, or persisted suspended runs), engine-level retry policies (retry loops in definitions are supported), parallel execution, real-time simulation, event queues and virtual clocks, input- or request-dependent mock responses, persistent state across runs;
   - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits, nested or overlapping subprocesses.
 
   Flag requests that need these instead of building them.
@@ -98,9 +98,10 @@ The full reference with an example of every node type is in the README. The rule
   - `decision`: `condition: { left, op, right }`, `onTrue`, `onFalse`.
   - `action`: `action` (`add` or `subtract`), `args` (2 values), `assignTo` (a state key), `next`.
   - `stateUpdate`: `set: { <stateKey>: <value> }`, `next`.
+  - `wait`: `event` (a declared event id), `next`. The run suspends here until the event is delivered (scenario `events`, or `resume()`).
   - `outcome`: `result` (any string), optional `reason`. There must be at least one.
-- **Values.** A value is `{ "value": <literal> }` or `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" }`.
-  - A `responses.*` reference is only valid after that operation's service node has run on the current path.
+- **Values.** A value is `{ "value": <literal> }` or `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" | "events.<eventId>.<field>" }`.
+  - A `responses.*` reference is only valid after that operation's service node has run on the current path; an `events.*` reference only after that event has been received.
   - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`.
   - There is no type coercion: compare numbers with numbers and strings with strings.
 - **State.** Every key a node writes must already exist in `initialState`. State is flat and holds primitive values only.
@@ -109,6 +110,10 @@ The full reference with an example of every node type is in the README. The rule
   - or with a **non-empty array** of objects, consumed **one per call**. Calls are counted per operation across all nodes, and the count restarts every run.
 
   A call after the last entry stops the run with `MOCK_SEQUENCE_EXHAUSTED`: the engine never repeats the last entry or falls back to the default. So a 1-entry sequence is not the same as a fixed response.
+- **Events and waits.** A wait node needs a declared event in top-level `events`: `{ id, label, description?, payload: { <field>: { type, label, description?, default? } } }`. Every payload field is required on delivery (`default` only pre-fills the interface). Model alternative results as a payload field plus decisions, never as separate engine behaviour.
+  - Scenarios list `events` in order (`[{ "event": "emailVerified", "payload": { … } }]`), delivered one per suspension. Assert a pause with `"expect": { "suspended": { "node": "<wait id>" } }` (exactly one of `outcome`, `error`, `suspended`).
+  - A wrong event is `UNEXPECTED_EVENT`, a bad payload `INVALID_EVENT`, and leftover events after an outcome `UNEXPECTED_EVENT`. A previous event never satisfies a later wait.
+  - The resumption is a lifecycle trace entry (`resume`), not a second visit of the wait node; both consume a step.
 - **Input.** A new input needs `{ type, label, description?, default? }`. Money is in integer minor units, using type `integer`.
 - **Outcomes.** Keep the terminal `status` in state consistent with the outcome `result`. The example does this with a state update before every outcome.
 - **Strict schemas.** Unknown keys are rejected, so a typo like `nxt` fails validation with its exact location. Read the reported path before changing anything else.
@@ -162,7 +167,7 @@ There are two kinds of test. Keep them apart.
 | Inputs | Inline systems (`minimalSystem()`) and frozen fixtures in `tests/fixtures/` (`loadReferenceSystem()`), via `tests/helpers.ts` | The real definitions in `systems/`, via `tests/system-helpers.ts` |
 | Should break when | The engine's behaviour changes. | A system's business rules change. |
 
-- **Frozen framework fixtures:** `tests/fixtures/reference-flow.json` (every node type) and `tests/fixtures/service-interactions.json` (request payloads, a retry on one node, and a retry through a second node calling the same operation). Both are frozen.
+- **Frozen framework fixtures:** `tests/fixtures/reference-flow.json` (every synchronous node type), `tests/fixtures/service-interactions.json` (request payloads, a retry on one node, and a retry through a second node calling the same operation) and `tests/fixtures/async-flow.json` (two wait nodes, a repeated wait for the same event, payload references). All are frozen.
 - **Framework tests must never read `systems/`.** `tests/boundaries.test.ts` fails if `tests/helpers.ts` or any top-level `*.test.ts` other than `systems.test.ts` imports `system-helpers` or has a path literal pointing into `systems/`. As a result, a PM-driven edit to `systems/` can only break system scenario tests.
 - **`tests/fixtures/reference-flow.json` is frozen.** It is a realistic multi-step flow that uses every node type, and framework assertions pin its exact values (balances, node ids, reasons). Don't edit it to mirror business changes. If a framework test needs something new, prefer an inline system or a new fixture file over changing this one.
 - **Business changes are covered by scenarios.** Add or adjust scenarios in `systems/<name>/scenarios.json`. `tests/systems.test.ts` picks them up automatically, so a new system directory is tested with no code change. Put cross-scenario business rules (e.g. "funds are only reserved on acceptance") in `systems/<name>/<name>.test.ts`. Load the system with `loadSystem(basename(import.meta.dirname))` from `tests/system-helpers.ts` so the directory stays portable. Update those rules when requirements change.

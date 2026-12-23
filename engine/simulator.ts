@@ -4,8 +4,11 @@
  * of state, and the caller's definition and scenario are never mutated.
  */
 import {
+  CheckpointSchema,
   DEFAULT_MAX_STEPS,
+  DeliveredEventSchema,
   ScenarioRunSchema,
+  canonicalJson,
   findForbiddenKeys,
   formatZodIssues,
   matchesInputType,
@@ -13,7 +16,10 @@ import {
 } from "./schema";
 import type {
   ActionName,
+  Checkpoint,
   ComponentRef,
+  DeliveredEvent,
+  EventDeclaration,
   ErrorCode,
   JsonObject,
   JsonValue,
@@ -26,6 +32,7 @@ import type {
   RecordedStateChange,
   ResolvedType,
   ResolvedInput,
+  ResumeResult,
   ScenarioExpectation,
   SimulateOptions,
   SimulationError,
@@ -55,9 +62,13 @@ const ACTION_IMPLEMENTATIONS: Record<ActionName, (args: number[]) => number> = {
  * Validate and execute a system definition against one scenario.
  *
  * @param definition raw system definition (e.g. parsed system.json)
- * @param scenario   { input?, mocks? } – mocks are keyed by operation id. A response
+ * @param scenario   { input?, mocks?, events? } – mocks are keyed by operation id. A response
  *                   object replaces that operation's default response for every call;
- *                   an array of response objects is consumed one entry per call
+ *                   an array of response objects is consumed one entry per call. Events are
+ *                   delivered in order, one each time the run suspends at a wait node.
+ *
+ * A run that reaches a wait node with no scenario event left returns status "suspended"
+ * with a checkpoint that resume() continues.
  */
 export function simulate(definition: unknown, scenario: unknown = {}, options: SimulateOptions = {}): SimulationResult {
   const validation = validateSystem(definition);
@@ -70,13 +81,85 @@ export function simulate(definition: unknown, scenario: unknown = {}, options: S
   }
   const { system, warnings } = validation;
 
-  const run = parseScenario(system, scenario);
-  if (!run.ok) return failure(system.id, warnings, run.error);
+  const parsed = parseScenario(system, scenario);
+  if (!parsed.ok) return failure(system.id, warnings, parsed.error);
 
-  const input = resolveInput(system, run.input);
+  const input = resolveInput(system, parsed.input);
   if (!input.ok) return failure(system.id, warnings, input.error);
 
-  return execute(system, input.value, run.mocks, options.maxSteps ?? system.maxSteps ?? DEFAULT_MAX_STEPS, warnings);
+  const run = startRun(system, input.value, parsed.mocks, options.maxSteps ?? system.maxSteps ?? DEFAULT_MAX_STEPS, warnings);
+  // Validation guarantees exactly one trigger and that every transition target exists.
+  let result = advance(run, system.nodes.find((n) => n.type === "trigger")!);
+
+  // Scenario events go through exactly the same path as resume(), on the live run.
+  let delivered = 0;
+  while (result.status === "suspended" && delivered < parsed.events.length) {
+    const resumed = deliver(run, parsed.events[delivered]!);
+    delivered += 1;
+    if (!resumed.accepted) return errorResult(run, resumed.rejection);
+    result = resumed.result;
+  }
+  const left = parsed.events.length - delivered;
+  if (left > 0 && result.status === "completed") {
+    // Like an exhausted mock sequence: a scenario that does not match the flow fails loudly.
+    return errorResult(run, {
+      code: "UNEXPECTED_EVENT",
+      message: `${left} scenario ${left === 1 ? "event was" : "events were"} not delivered: the run reached outcome "${result.outcome.label}" at step ${result.steps} without waiting for ${left === 1 ? "it" : "them"} (next: "${parsed.events[delivered]!.event}").`,
+      nodeId: result.outcome.nodeId,
+    });
+  }
+  return result;
+}
+
+/**
+ * Continue a suspended run by delivering one event to it. Pure: neither the checkpoint
+ * nor the event is mutated, so the same checkpoint can be resumed any number of times,
+ * for example with different events to explore alternative outcomes.
+ *
+ * The event is REJECTED (nothing advances) when the definition is invalid, the
+ * checkpoint is malformed, belongs to another system, was taken against a different
+ * definition (STALE_CHECKPOINT) or is internally inconsistent, or when the event is
+ * malformed, undeclared, not the one the wait node expects, or has an invalid payload.
+ */
+export function resume(definition: unknown, checkpoint: unknown, event: unknown): ResumeResult {
+  const validation = validateSystem(definition);
+  if (!validation.ok) {
+    return reject({ code: "INVALID_DEFINITION", message: "The system definition is invalid.", issues: validation.errors });
+  }
+  const { system, warnings } = validation;
+
+  const issues = [...findForbiddenKeys(checkpoint)];
+  const parsed = CheckpointSchema.safeParse(checkpoint);
+  if (!parsed.success) issues.push(...formatZodIssues(parsed.error));
+  if (issues.length > 0 || !parsed.success) {
+    return reject({ code: "INVALID_CHECKPOINT", message: "The checkpoint is malformed.", issues });
+  }
+  const cp = structuredClone(parsed.data) as unknown as Checkpoint;
+
+  if (cp.systemId !== system.id) {
+    return reject({ code: "INVALID_CHECKPOINT", message: `The checkpoint belongs to system "${cp.systemId}", not "${system.id}".` });
+  }
+  if (cp.definition !== canonicalJson(system)) {
+    return reject({
+      code: "STALE_CHECKPOINT",
+      message: "The definition has changed since this run was suspended. A suspended run is never resumed against a modified definition; start a new run.",
+    });
+  }
+  const problems = checkCheckpointConsistency(system, cp);
+  if (problems.length > 0) {
+    return reject({ code: "INVALID_CHECKPOINT", message: "The checkpoint is inconsistent.", issues: problems });
+  }
+
+  return deliver(restoreRun(system, cp, warnings), event);
+}
+
+/**
+ * True for a trace entry that is an execution of its node. False for lifecycle entries
+ * (a "resume" entry records that a suspended wait node received its event; the wait
+ * node's execution is its "wait" entry). Use it for per-node execution counts.
+ */
+export function isNodeVisit(entry: TraceEntry): boolean {
+  return entry.nodeType !== "resume";
 }
 
 // ---------------------------------------------------------------------------
@@ -99,71 +182,349 @@ interface Context {
   state: State;
   /** Latest response per operation id, for this run only. */
   responses: Map<string, JsonObject>;
+  /** Latest payload per event id, for this run only. */
+  events: Map<string, JsonObject>;
   mocks: Record<string, MockResponse>;
   /** Calls made so far per operation id, for this run only (selects the next sequence entry). */
   invocations: Map<string, number>;
   components: Map<string, ComponentRef>;
 }
 
-function execute(
+/** One execution, from the trigger to an outcome, across any number of suspensions. */
+interface Run {
+  system: SystemDefinition;
+  /** Canonical JSON of the definition, stored in every checkpoint. */
+  definition: string;
+  nodes: Map<string, Node>;
+  ctx: Context;
+  trace: TraceEntry[];
+  stateChanges: RecordedStateChange[];
+  step: number;
+  maxSteps: number;
+  warnings: SimulationResult["warnings"];
+  /** The wait node the run is suspended at, if any. */
+  waitingAt: string | null;
+}
+
+function startRun(
   system: SystemDefinition,
   input: ResolvedInput,
   mocks: Record<string, MockResponse>,
   maxSteps: number,
   warnings: SimulationResult["warnings"],
-): SimulationResult {
-  const ctx: Context = {
+): Run {
+  return {
     system,
-    input,
-    state: structuredClone(system.initialState),
-    responses: new Map(),
-    mocks,
-    invocations: new Map(),
-    components: new Map(system.components.map((c) => [c.id, { id: c.id, label: c.label }])),
+    definition: canonicalJson(system),
+    nodes: new Map(system.nodes.map((n) => [n.id, n])),
+    ctx: {
+      system,
+      input,
+      state: structuredClone(system.initialState),
+      responses: new Map(),
+      events: new Map(),
+      mocks,
+      invocations: new Map(),
+      components: componentRefs(system),
+    },
+    trace: [],
+    stateChanges: [],
+    step: 0,
+    maxSteps,
+    warnings,
+    waitingAt: null,
   };
-  const nodes = new Map(system.nodes.map((n) => [n.id, n]));
-  const trace: TraceEntry[] = [];
-  const stateChanges: RecordedStateChange[] = [];
-  const base = { systemId: system.id, input, trace, stateChanges, warnings };
+}
 
-  // Validation guarantees exactly one trigger and that every transition target exists.
-  let node: Node = system.nodes.find((n) => n.type === "trigger")!;
-  let step = 0;
+/** Rebuild a run from a validated, consistent (and already copied) checkpoint. */
+function restoreRun(system: SystemDefinition, cp: Checkpoint, warnings: SimulationResult["warnings"]): Run {
+  return {
+    system,
+    definition: cp.definition,
+    nodes: new Map(system.nodes.map((n) => [n.id, n])),
+    ctx: {
+      system,
+      input: cp.run.input,
+      state: cp.state,
+      responses: new Map(Object.entries(cp.responses)),
+      events: new Map(Object.entries(cp.events)),
+      mocks: cp.run.mocks,
+      invocations: new Map(Object.entries(cp.invocations)),
+      components: componentRefs(system),
+    },
+    trace: cp.trace,
+    stateChanges: cp.stateChanges,
+    step: cp.step,
+    maxSteps: cp.run.maxSteps,
+    warnings,
+    waitingAt: cp.waitingAt,
+  };
+}
 
+function componentRefs(system: SystemDefinition): Map<string, ComponentRef> {
+  return new Map(system.components.map((c) => [c.id, { id: c.id, label: c.label }]));
+}
+
+/** Execute nodes from `node` until an outcome, an error or a wait node. */
+function advance(run: Run, start: Node): SimulationResult {
+  let node = start;
+  run.waitingAt = null;
   try {
     for (;;) {
-      if (step >= maxSteps) {
+      if (run.step >= run.maxSteps) {
         throw new RunError(
           "STEP_LIMIT_EXCEEDED",
-          `Execution exceeded the step limit of ${maxSteps} steps before reaching an outcome (next node: "${node.id}").`,
+          `Execution exceeded the step limit of ${run.maxSteps} steps before reaching an outcome (next node: "${node.id}").`,
         );
       }
-      step += 1;
-      const entry = executeNode(node, ctx, step);
-      trace.push(entry);
-      for (const change of entry.stateChanges) stateChanges.push({ step, nodeId: node.id, ...change });
+      run.step += 1;
+      const entry = executeNode(node, run.ctx, run.step);
+      run.trace.push(entry);
+      for (const change of entry.stateChanges) run.stateChanges.push({ step: run.step, nodeId: node.id, ...change });
 
       if (entry.nodeType === "outcome") {
         return {
-          ...base,
+          ...resultBase(run),
           status: "completed",
           outcome: { nodeId: node.id, label: node.label, result: entry.result, reason: entry.reason },
-          finalState: structuredClone(ctx.state),
-          steps: step,
+          ...stopped(run),
         };
       }
-      node = nodes.get(entry.transition!.to)!;
+      if (entry.nodeType === "wait") {
+        run.waitingAt = node.id;
+        return {
+          ...resultBase(run),
+          status: "suspended",
+          waiting: { nodeId: node.id, label: node.label, event: entry.event },
+          checkpoint: checkpointOf(run),
+          ...stopped(run),
+        };
+      }
+      node = run.nodes.get(entry.transition!.to)!;
     }
   } catch (err) {
     if (!(err instanceof RunError)) throw err;
+    return errorResult(run, { code: err.code, message: err.message, nodeId: node.id });
+  }
+}
+
+/**
+ * Deliver one event to a suspended run: check it, record the resumption (a lifecycle
+ * entry that consumes one step) and continue from the wait node's `next`.
+ * A rejected event leaves the run exactly as it was.
+ */
+function deliver(run: Run, raw: unknown): ResumeResult {
+  const waitNode = run.nodes.get(run.waitingAt!) as NodeOfType<"wait">;
+  const checked = checkEvent(run.system, waitNode, raw);
+  if (!checked.ok) return reject(checked.rejection);
+
+  if (run.step >= run.maxSteps) {
     return {
-      ...base,
-      status: "error",
-      error: { code: err.code, message: err.message, nodeId: node.id },
-      finalState: structuredClone(ctx.state),
-      steps: step,
+      accepted: true,
+      result: errorResult(run, {
+        code: "STEP_LIMIT_EXCEEDED",
+        message: `Execution exceeded the step limit of ${run.maxSteps} steps before reaching an outcome (resuming "${waitNode.id}").`,
+        nodeId: waitNode.id,
+      }),
     };
   }
+  const suspendedAtStep = run.step;
+  run.step += 1;
+  run.ctx.events.set(checked.event.id, checked.payload);
+  run.trace.push({
+    step: run.step,
+    nodeId: waitNode.id,
+    label: waitNode.label,
+    component: waitNode.component ? run.ctx.components.get(waitNode.component)! : null,
+    nodeType: "resume",
+    lifecycle: true,
+    event: { id: checked.event.id, label: checked.event.label },
+    payload: structuredClone(checked.payload),
+    suspendedAtStep,
+    stateChanges: [],
+    transition: { via: "next", to: waitNode.next },
+  });
+  return { accepted: true, result: advance(run, run.nodes.get(waitNode.next)!) };
+}
+
+// Result fields are assembled in a fixed order so results of synchronous runs are
+// byte-identical to those of the engine before suspension existed.
+function resultBase(run: Run) {
+  return { systemId: run.system.id, input: run.ctx.input, trace: run.trace, stateChanges: run.stateChanges, warnings: run.warnings };
+}
+
+function stopped(run: Run) {
+  return { finalState: structuredClone(run.ctx.state), steps: run.step };
+}
+
+function errorResult(run: Run, error: SimulationError): SimulationResult {
+  return { ...resultBase(run), status: "error", error, ...stopped(run) };
+}
+
+function reject(rejection: SimulationError): ResumeResult {
+  return { accepted: false, rejection };
+}
+
+function checkpointOf(run: Run): Checkpoint {
+  return structuredClone({
+    version: 1,
+    systemId: run.system.id,
+    definition: run.definition,
+    run: { input: run.ctx.input, mocks: run.ctx.mocks, maxSteps: run.maxSteps },
+    state: run.ctx.state,
+    responses: Object.fromEntries(run.ctx.responses),
+    events: Object.fromEntries(run.ctx.events),
+    invocations: Object.fromEntries(run.ctx.invocations),
+    trace: run.trace,
+    stateChanges: run.stateChanges,
+    step: run.step,
+    waitingAt: run.waitingAt!,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Events and checkpoints
+// ---------------------------------------------------------------------------
+
+type CheckedEvent =
+  | { ok: true; event: EventDeclaration; payload: JsonObject }
+  | { ok: false; rejection: SimulationError };
+
+/** An event is accepted only if it is well-formed, declared, the one awaited, and its payload matches. */
+function checkEvent(system: SystemDefinition, waitNode: NodeOfType<"wait">, raw: unknown): CheckedEvent {
+  const at = { nodeId: waitNode.id };
+  const unsafe = findForbiddenKeys(raw);
+  const parsed = DeliveredEventSchema.safeParse(raw);
+  const shapeIssues = [...unsafe, ...(parsed.success ? [] : formatZodIssues(parsed.error))];
+  if (shapeIssues.length > 0 || !parsed.success) {
+    return { ok: false, rejection: { code: "INVALID_EVENT", message: 'The event is malformed: expected { "event": "<id>", "payload": { ... } }.', issues: shapeIssues, ...at } };
+  }
+  const { event: id, payload } = parsed.data;
+  const declaration = system.events.find((e) => e.id === id);
+  if (!declaration) {
+    return { ok: false, rejection: { code: "INVALID_EVENT", message: `Unknown event "${id}".`, issues: [{ path: "event", message: `event "${id}" is not declared` }], ...at } };
+  }
+  if (id !== waitNode.event) {
+    return {
+      ok: false,
+      rejection: { code: "UNEXPECTED_EVENT", message: `"${waitNode.label}" is waiting for event "${waitNode.event}", not "${id}".`, ...at },
+    };
+  }
+  const issues: ValidationIssue[] = [];
+  for (const key of Object.keys(payload)) {
+    if (!Object.hasOwn(declaration.payload, key)) issues.push({ path: `payload.${key}`, message: `unknown payload field "${key}"` });
+  }
+  const value: JsonObject = {};
+  for (const [key, field] of Object.entries(declaration.payload)) {
+    if (!Object.hasOwn(payload, key)) {
+      issues.push({ path: `payload.${key}`, message: `required payload field "${key}" (${field.label}) is missing` });
+    } else if (!matchesInputType(payload[key], field.type)) {
+      issues.push({ path: `payload.${key}`, message: `expected ${field.type}, got ${JSON.stringify(payload[key])}` });
+    } else {
+      value[key] = payload[key] as Primitive;
+    }
+  }
+  if (issues.length > 0) {
+    return { ok: false, rejection: { code: "INVALID_EVENT", message: `The payload of event "${id}" is invalid.`, issues, ...at } };
+  }
+  return { ok: true, event: declaration, payload: value };
+}
+
+/**
+ * Check that a structurally valid checkpoint, taken against this exact definition, is
+ * internally consistent. An inconsistent checkpoint is rejected, never repaired.
+ */
+function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const add = (path: string, message: string) => issues.push({ path, message });
+  const nodes = new Map(system.nodes.map((n) => [n.id, n]));
+  const { trace } = cp;
+
+  // Where the run is waiting.
+  const waitNode = nodes.get(cp.waitingAt);
+  if (!waitNode || waitNode.type !== "wait") add("waitingAt", `"${cp.waitingAt}" is not a wait node`);
+
+  // Steps and limits.
+  if (cp.step !== trace.length) add("step", `step is ${cp.step} but the trace has ${trace.length} entries`);
+  if (cp.step > cp.run.maxSteps) add("step", `step ${cp.step} exceeds the step limit of ${cp.run.maxSteps}`);
+
+  // The trace: a connected path from the trigger to the suspension.
+  trace.forEach((entry, i) => {
+    const at = `trace[${i}]`;
+    if (entry.step !== i + 1) add(`${at}.step`, `expected step ${i + 1}, got ${entry.step}`);
+    const node = nodes.get(entry.nodeId);
+    if (!node) return add(`${at}.nodeId`, `unknown node "${entry.nodeId}"`);
+    const expectedType = entry.nodeType === "resume" ? "wait" : entry.nodeType;
+    if (node.type !== expectedType) add(`${at}.nodeType`, `"${entry.nodeId}" is a ${node.type} node, not ${entry.nodeType}`);
+    if (i === 0 && node.type !== "trigger") add(at, "the trace must start at the trigger");
+    if (node.type === "outcome") add(at, "a suspended run cannot have reached an outcome");
+    if ((entry.nodeType === "wait" || entry.nodeType === "resume") && node.type === "wait" && entry.event.id !== node.event) {
+      add(`${at}.event`, `"${entry.nodeId}" waits for "${node.event}", not "${entry.event.id}"`);
+    }
+    const next = trace[i + 1];
+    if (!next) return;
+    if (entry.nodeType === "wait") {
+      if (next.nodeType !== "resume" || next.nodeId !== entry.nodeId) add(`trace[${i + 1}]`, `a suspension at "${entry.nodeId}" must be followed by its resumption`);
+    } else if (entry.transition?.to !== next.nodeId) {
+      add(`trace[${i + 1}]`, `"${next.nodeId}" does not follow "${entry.nodeId}"`);
+    }
+    if (next.nodeType === "resume" && entry.nodeType !== "wait") add(`trace[${i + 1}]`, "a resumption must follow a suspension");
+  });
+  const last = trace.at(-1)!;
+  if (last.nodeType !== "wait" || last.nodeId !== cp.waitingAt) add(`trace[${trace.length - 1}]`, `the trace must end with the suspension at "${cp.waitingAt}"`);
+
+  // State: replaying the recorded changes from initialState must give the stored state.
+  const initialKeys = Object.keys(system.initialState).sort().join(",");
+  if (Object.keys(cp.state).sort().join(",") !== initialKeys) add("state", "state keys do not match the definition's initialState");
+  const replayed: State = structuredClone(system.initialState);
+  cp.stateChanges.forEach((change, i) => {
+    const at = `stateChanges[${i}]`;
+    if (change.step > cp.step || trace[change.step - 1]?.nodeId !== change.nodeId) add(at, `step ${change.step} is not a step of "${change.nodeId}" in the trace`);
+    if (!Object.hasOwn(replayed, change.key)) return add(`${at}.key`, `unknown state key "${change.key}"`);
+    if (replayed[change.key] !== change.before) add(`${at}.before`, `state.${change.key} was ${JSON.stringify(replayed[change.key])}, not ${JSON.stringify(change.before)}`);
+    replayed[change.key] = change.after;
+  });
+  for (const [key, value] of Object.entries(cp.state)) {
+    if (Object.hasOwn(replayed, key) && replayed[key] !== value) add(`state.${key}`, `does not match the recorded state changes`);
+  }
+
+  // Input and mocks: fixed for the execution, and valid for this definition.
+  const input = resolveInput(system, cp.run.input);
+  if (!input.ok) for (const issue of input.error.issues ?? []) add(`run.${issue.path}`, issue.message);
+  for (const key of Object.keys(system.input)) {
+    if (!Object.hasOwn(cp.run.input, key)) add(`run.input.${key}`, `the resolved input has no value for "${key}"`);
+  }
+  for (const op of Object.keys(cp.run.mocks)) {
+    if (!system.operations.some((o) => o.id === op)) add(`run.mocks.${op}`, `unknown operation "${op}"`);
+  }
+
+  // Invocation counters and latest responses must match the service calls in the trace.
+  const calls = new Map<string, Extract<TraceEntry, { nodeType: "service" }>[]>();
+  for (const entry of trace) {
+    if (entry.nodeType === "service") calls.set(entry.operation.id, [...(calls.get(entry.operation.id) ?? []), entry]);
+  }
+  for (const op of new Set([...calls.keys(), ...Object.keys(cp.invocations)])) {
+    const made = calls.get(op) ?? [];
+    if ((cp.invocations[op] ?? 0) !== made.length) add(`invocations.${op}`, `the trace records ${made.length} calls, not ${cp.invocations[op] ?? 0}`);
+    const latest = made.at(-1);
+    if (latest && (!Object.hasOwn(cp.responses, op) || canonicalJson(cp.responses[op]) !== canonicalJson(latest.response))) {
+      add(`responses.${op}`, "does not match the latest call's response in the trace");
+    }
+  }
+  for (const op of Object.keys(cp.responses)) {
+    if (!calls.has(op)) add(`responses.${op}`, `operation "${op}" has not been called`);
+  }
+
+  // Received event payloads must match the resumptions in the trace.
+  const received = new Map<string, JsonObject>();
+  for (const entry of trace) if (entry.nodeType === "resume") received.set(entry.event.id, entry.payload);
+  for (const id of new Set([...received.keys(), ...Object.keys(cp.events)])) {
+    const latest = received.get(id);
+    if (!latest) add(`events.${id}`, `event "${id}" has not been received`);
+    else if (!Object.hasOwn(cp.events, id) || canonicalJson(cp.events[id]) !== canonicalJson(latest)) add(`events.${id}`, "does not match the latest payload in the trace");
+  }
+
+  return issues;
 }
 
 function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
@@ -244,6 +605,13 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
         stateChanges: writeState(ctx, values),
         transition: { via: "next", to: node.next },
       };
+    }
+
+    case "wait": {
+      // The node's visit: the run suspends here (see advance()). resume() records the
+      // event's arrival as a separate lifecycle entry.
+      const event = ctx.system.events.find((e) => e.id === node.event)!;
+      return { ...common, nodeType: "wait", event: { id: event.id, label: event.label }, stateChanges: [], transition: null };
     }
 
     case "outcome": {
@@ -381,6 +749,16 @@ function lookupReference(ref: string, ctx: Context): Lookup {
       );
     }
     rest = inner;
+  } else if (scope === "events") {
+    const [eventId, ...inner] = path;
+    current = ctx.events.get(eventId!);
+    if (current === undefined) {
+      throw new RunError(
+        "INVALID_REFERENCE",
+        `Reference "${ref}": event "${eventId}" has not been received earlier in this execution.`,
+      );
+    }
+    rest = inner;
   } else {
     current = scope === "input" ? ctx.input : ctx.state;
     rest = path;
@@ -460,7 +838,7 @@ type Resolved<T> = { ok: true } & T | { ok: false; error: SimulationError };
 function parseScenario(
   system: SystemDefinition,
   raw: unknown,
-): Resolved<{ input: Record<string, unknown>; mocks: Record<string, MockResponse> }> {
+): Resolved<{ input: Record<string, unknown>; mocks: Record<string, MockResponse>; events: DeliveredEvent[] }> {
   // Same safety check as definitions: reserved keys are rejected anywhere.
   const unsafe = findForbiddenKeys(raw);
   const parsed = ScenarioRunSchema.safeParse(raw);
@@ -478,6 +856,7 @@ function parseScenario(
     ok: true,
     input: structuredClone(parsed.data.input),
     mocks: structuredClone(parsed.data.mocks) as Record<string, MockResponse>,
+    events: structuredClone(parsed.data.events),
   };
 }
 
@@ -518,7 +897,12 @@ function failure(systemId: string | null, warnings: SimulationResult["warnings"]
 /** Compare a result with a scenario's expectations. Returns unmet expectations (empty if all met). */
 export function checkExpectations(result: SimulationResult, expectation: ScenarioExpectation): string[] {
   const failures: string[] = [];
-  const actual = result.status === "completed" ? `outcome "${result.outcome.result}"` : `error ${result.error.code}`;
+  const actual =
+    result.status === "completed"
+      ? `outcome "${result.outcome.result}"`
+      : result.status === "suspended"
+        ? `suspended at "${result.waiting.nodeId}"`
+        : `error ${result.error.code}`;
 
   if (expectation.outcome) {
     if (result.status !== "completed" || result.outcome.result !== expectation.outcome.result) {
@@ -529,6 +913,9 @@ export function checkExpectations(result: SimulationResult, expectation: Scenari
   }
   if (expectation.error && (result.status !== "error" || result.error.code !== expectation.error.code)) {
     failures.push(`expected error ${expectation.error.code}, got ${actual}`);
+  }
+  if (expectation.suspended && (result.status !== "suspended" || result.waiting.nodeId !== expectation.suspended.node)) {
+    failures.push(`expected to be suspended at "${expectation.suspended.node}", got ${actual}`);
   }
   for (const [key, expected] of Object.entries(expectation.state ?? {})) {
     const value = result.finalState === null ? undefined : result.finalState[key];

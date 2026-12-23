@@ -30,19 +30,21 @@ import {
   type SubprocessNode,
   type SubprocessRun,
 } from "../lib/collapse";
-import { serviceNodesRunCount, type ExecutionOverlay } from "../lib/execution";
+import { serviceNodesRunCount, type ExecutionOverlay, type Resumption } from "../lib/execution";
 import type { ComponentInfo, WorkflowGraph as BaseGraph } from "../lib/graph";
 import { layoutGraph, placeFrames, type Density, type Direction, type PlacedFrame, type Point, type PositionedNode } from "../lib/layout";
 import { layoutSwimlanes, type CallStub, type Lane, type Side } from "../lib/swimlanes";
 import type { LayoutKind } from "../lib/viewState";
 import { NODE_TYPE_META, NODE_TYPES_IN_ORDER, componentColor } from "../lib/format";
 
-type NodeStatus = "idle" | "executed" | "dimmed" | "outcome" | "error";
+type NodeStatus = "idle" | "executed" | "dimmed" | "outcome" | "error" | "waiting";
 
 type WorkflowNodeData = {
   node: PositionedNode<PresentedNode>;
   status: NodeStatus;
   steps: number[];
+  /** Wait nodes (or a subprocess containing them): suspensions that were resumed. */
+  resumptions: Resumption[];
   selected: boolean;
   direction: Direction;
   density: Density;
@@ -180,6 +182,7 @@ export function WorkflowGraph(props: Props) {
       let status: NodeStatus = "idle";
       if (active) {
         if (node.id === lifted!.errorNodeId) status = "error";
+        else if (node.id === lifted!.waitingNodeId) status = "waiting";
         else if (node.id === lifted!.outcomeNodeId) status = "outcome";
         else if (lifted!.pathNodes.has(node.id)) status = "executed";
         else status = "dimmed";
@@ -195,7 +198,7 @@ export function WorkflowGraph(props: Props) {
         draggable: false,
         connectable: false,
         selected: node.id === selectedNodeId,
-        data: { node, status, steps: lifted?.stepsByNode.get(node.id) ?? [], selected: node.id === selectedNodeId, direction, density, details, run, calls, onToggle: toggle },
+        data: { node, status, steps: lifted?.stepsByNode.get(node.id) ?? [], resumptions: lifted?.resumptions.get(node.id) ?? [], selected: node.id === selectedNodeId, direction, density, details, run, calls, onToggle: toggle },
       });
     }
     for (const stub of laidOut.stubs) {
@@ -317,6 +320,8 @@ function minimapColor(status: NodeStatus): string {
       return "#2f6fdf";
     case "error":
       return "#c62828";
+    case "waiting":
+      return "#c07a00";
     case "dimmed":
       return "#d7dbe2";
     default:
@@ -333,7 +338,7 @@ function formatSteps(steps: number[]): string {
 // ---------------------------------------------------------------------------
 
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlowNode>) {
-  const { node, status, steps, selected, direction, density, details, run, calls, onToggle } = data;
+  const { node, status, steps, resumptions, selected, direction, density, details, run, calls, onToggle } = data;
   const [targetPos, sourcePos] = direction === "LR" ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom];
   const compact = density === "compact";
   const sub = isSubprocess(node) ? node : null;
@@ -355,6 +360,7 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
           <div className="wf-node__label">{node.label}</div>
           <RepeatedCalls calls={calls} subprocess={!!sub} corner />
           {status === "error" && <span className="wf-node__error wf-node__error--corner">{sub ? "stopped here" : "error here"}</span>}
+          {status === "waiting" && <span className="wf-node__waiting wf-node__error--corner">⏸ {sub ? "waiting inside" : "waiting"}</span>}
         </div>
       ) : (
       <>
@@ -368,18 +374,28 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
         )}
         {meta.label}
         {node.unreachable && <span className="wf-node__warn" title="Not reachable from the trigger">⚠ unreachable</span>}
-        {showSteps && status !== "error" && (
+        {showSteps && status !== "error" && status !== "waiting" && (
           <span className="wf-node__steps" title={`Executed at ${formatSteps(steps)}`}>
             {formatSteps(steps)}
           </span>
         )}
         {status === "error" && <span className="wf-node__error">{sub ? "stopped here" : "error here"}</span>}
+        {status === "waiting" && (
+          <span className="wf-node__waiting" title={showSteps ? `Visited at ${formatSteps(steps)}` : undefined}>
+            ⏸ {sub ? "waiting inside" : "waiting"}
+          </span>
+        )}
       </div>
       <div className="wf-node__label">
         {node.label}
         <RepeatedCalls calls={calls} subprocess={!!sub} />
       </div>
       {!isSubprocess(node) && <TechnicalDetail node={node} />}
+      {details && resumptions.length > 0 && (
+        <div className="wf-node__resumed" title="Suspended, then resumed when the event arrived. A resumption is not a second execution of the step.">
+          {resumptions.map((r) => `⏸ ${r.suspendedAt} → ▶ ${r.resumedAt}`).join(" · ")}
+        </div>
+      )}
       {sub && (
         <>
           {sub.description && <div className="wf-node__detail">{sub.description}</div>}
@@ -441,6 +457,7 @@ function TechnicalDetail({ node }: { node: Exclude<PresentedNode, { nodeType: "s
           → <ComponentName component={node.target} /> · {node.operation.label}
         </div>
       )}
+      {node.awaits && <div className="wf-node__detail">waits for <strong>{node.awaits.label}</strong></div>}
       {node.condition && <div className="wf-node__detail wf-node__mono">{node.condition}</div>}
       {node.computation && <div className="wf-node__detail wf-node__mono">{node.computation}</div>}
       {node.nodeType === "stateUpdate" && node.writes && <div className="wf-node__detail">sets {node.writes.join(", ")}</div>}
@@ -459,6 +476,7 @@ function RunSummary({ run, total }: { run: SubprocessRun & { labelOf: (id: strin
   return (
     <div className="wf-node__run">
       {run.ran.length} of {total} steps ran
+      {run.waitingAt && <div>waiting at {run.labelOf(run.waitingAt)}</div>}
       {run.exitsTaken.map((x, i) => (
         <div key={i}>
           left via {run.labelOf(x.from)}

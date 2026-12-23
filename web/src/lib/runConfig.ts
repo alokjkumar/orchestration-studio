@@ -10,7 +10,17 @@
  * wrong type (e.g. "85" for a number) is kept as raw JSON rather than coerced.
  */
 import { matchesInputType } from "../../../engine/schema";
-import type { InputField, InputType, JsonObject, JsonValue, MockResponse, ScenarioDefinition, SystemDefinition } from "../../../engine/types";
+import type {
+  DeliveredEvent,
+  EventDeclaration,
+  InputField,
+  InputType,
+  JsonObject,
+  JsonValue,
+  MockResponse,
+  ScenarioDefinition,
+  SystemDefinition,
+} from "../../../engine/types";
 
 // ---------------------------------------------------------------------------
 // Draft model
@@ -46,11 +56,24 @@ export type ResponseDraft = { mode: "fields"; fields: MockField[] } | { mode: "j
  */
 export type MockDraft = { mode: "default" } | ResponseDraft | { mode: "sequence"; responses: ResponseDraft[] };
 
+/**
+ * One event to deliver: payload fields use the same drafts as inputs (an "omitted" field
+ * is absent from the payload, which the engine rejects as INVALID_EVENT).
+ */
+export interface EventDraft {
+  event: string;
+  payload: Record<string, InputDraft>;
+  /** Payload fields the event does not declare (kept so malformed scenarios round-trip). */
+  extraPayload: Record<string, string>;
+}
+
 export interface RunConfig {
   inputs: Record<string, InputDraft>;
   /** Scenario inputs that the system does not declare (kept so malformed scenarios round-trip). */
   extraInputs: Record<string, string>;
   mocks: Record<string, MockDraft>;
+  /** The scenario's events, delivered in order each time the run suspends. */
+  events: EventDraft[];
 }
 
 export interface DraftProblem {
@@ -59,7 +82,7 @@ export interface DraftProblem {
   message: string;
 }
 
-export type EngineScenario = { input: Record<string, unknown>; mocks: Record<string, MockResponse> };
+export type EngineScenario = { input: Record<string, unknown>; mocks: Record<string, MockResponse>; events: DeliveredEvent[] };
 
 // ---------------------------------------------------------------------------
 // Scenario → drafts
@@ -83,7 +106,62 @@ export function configFromScenario(system: SystemDefinition, scenario: ScenarioD
   for (const op of system.operations) {
     mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.response as JsonObject) : { mode: "default" };
   }
-  return { inputs, extraInputs, mocks: mockDrafts };
+  const events = (scenario?.events ?? []).map((e) => eventDraftFromDelivered(system, e));
+  return { inputs, extraInputs, mocks: mockDrafts, events };
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+export function eventDraftFromDelivered(system: SystemDefinition, delivered: DeliveredEvent): EventDraft {
+  const declaration = system.events.find((e) => e.id === delivered.event);
+  const payload = (delivered.payload ?? {}) as Record<string, unknown>;
+  const drafts: Record<string, InputDraft> = {};
+  const extraPayload: Record<string, string> = {};
+  for (const [key, field] of Object.entries(declaration?.payload ?? {})) {
+    drafts[key] = Object.hasOwn(payload, key) ? inputDraftFromValue(payload[key], field.type) : { mode: "omitted" };
+  }
+  for (const [key, value] of Object.entries(payload)) {
+    if (!declaration || !Object.hasOwn(declaration.payload, key)) extraPayload[key] = JSON.stringify(value);
+  }
+  return { event: delivered.event, payload: drafts, extraPayload };
+}
+
+/** A new event draft, pre-filled from the payload's declared defaults. */
+export function newEventDraft(declaration: EventDeclaration): EventDraft {
+  const payload: Record<string, InputDraft> = {};
+  for (const [key, field] of Object.entries(declaration.payload)) {
+    payload[key] =
+      field.default !== undefined ? inputDraftFromValue(field.default, field.type) : { mode: "value", text: field.type === "boolean" ? "false" : "" };
+  }
+  return { event: declaration.id, payload, extraPayload: {} };
+}
+
+/**
+ * Convert an event draft to the event the engine receives. Only draft syntax is checked
+ * here (e.g. "12x" is not a number); whether the event is acceptable is the engine's call.
+ */
+export function eventFromDraft(
+  system: SystemDefinition,
+  draft: EventDraft,
+  where = "event",
+): { ok: true; event: DeliveredEvent } | { ok: false; problems: DraftProblem[] } {
+  const declaration = system.events.find((e) => e.id === draft.event);
+  const name = declaration?.label ?? draft.event;
+  const problems: DraftProblem[] = [];
+  const payload: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(declaration?.payload ?? {})) {
+    const converted = inputValue(draft.payload[key] ?? { mode: "omitted" }, field);
+    if (!converted.ok) problems.push({ where: `${where}.payload.${key}`, message: `${name}, ${field.label}: ${converted.message}` });
+    else if (converted.present) payload[key] = converted.value;
+  }
+  for (const [key, text] of Object.entries(draft.extraPayload)) {
+    const parsed = parseJsonValue(text);
+    if (!parsed.ok) problems.push({ where: `${where}.payload.${key}`, message: `${name}, ${key}: ${parsed.message}` });
+    else payload[key] = parsed.value;
+  }
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, event: { event: draft.event, payload } };
 }
 
 export function mockDraftFromScenario(mock: MockResponse, defaultResponse: JsonObject): MockDraft {
@@ -229,7 +307,14 @@ export function toEngineScenario(system: SystemDefinition, config: RunConfig): T
     else mocks[op.id] = response.value;
   }
 
-  return problems.length > 0 ? { ok: false, problems } : { ok: true, scenario: { input, mocks } };
+  const events: DeliveredEvent[] = [];
+  config.events.forEach((draft, i) => {
+    const converted = eventFromDraft(system, draft, `event[${i}]`);
+    if (!converted.ok) problems.push(...converted.problems);
+    else events.push(converted.event);
+  });
+
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, scenario: { input, mocks, events } };
 }
 
 type InputValue = { ok: true; present: false } | { ok: true; present: true; value: unknown } | { ok: false; message: string };
@@ -338,6 +423,10 @@ export function isInputOverridden(config: RunConfig, baseline: RunConfig, key: s
 
 export function isMockOverridden(config: RunConfig, baseline: RunConfig, operationId: string): boolean {
   return !sameDraft(config.mocks[operationId], baseline.mocks[operationId]);
+}
+
+export function areEventsOverridden(config: RunConfig, baseline: RunConfig): boolean {
+  return !sameDraft(config.events, baseline.events);
 }
 
 export function isModified(config: RunConfig, baseline: RunConfig): boolean {
