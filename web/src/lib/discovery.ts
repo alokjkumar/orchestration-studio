@@ -1,0 +1,122 @@
+/**
+ * Turns the raw file map ("<dir>/system.json" → text) into one entry per system
+ * directory: parsed, validated with the engine, ready for the UI. Pure: no Vite,
+ * no React, no I/O. A directory is listed even when its files are broken, so the
+ * user can see what is wrong while Claude Code is mid-edit.
+ */
+import { validateScenarioFile, validateSystem } from "../../../engine/schema";
+import type { ScenarioDefinition, SystemDefinition, ValidationWarning } from "../../../engine/types";
+import type { RawFiles } from "./store";
+
+export interface Problem {
+  file: "system.json" | "scenarios.json";
+  path: string;
+  message: string;
+}
+
+export interface SystemEntry {
+  /** Directory name under systems/; the stable identity used for selection. */
+  dir: string;
+  /** Display name: the definition's name when it parses, else the directory. */
+  name: string;
+  /** Changes whenever either file's content changes. */
+  revision: string;
+  /** The parsed system.json, when it is valid JSON (it may still fail validation). */
+  definition: unknown;
+  /** The validated definition, or null when system.json is missing, malformed or invalid. */
+  system: SystemDefinition | null;
+  warnings: ValidationWarning[];
+  /** Problems in system.json; non-empty means the system cannot be simulated. */
+  systemProblems: Problem[];
+  scenarios: ScenarioDefinition[];
+  /** Problems in scenarios.json; the system can still be shown and run with defaults. */
+  scenarioProblems: Problem[];
+}
+
+export function discoverSystems(files: RawFiles): SystemEntry[] {
+  const dirs = new Map<string, { system?: string; scenarios?: string }>();
+  for (const [key, text] of Object.entries(files)) {
+    const match = /^([^/]+)\/(system|scenarios)\.json$/.exec(key);
+    if (!match) continue;
+    const [, dir, kind] = match as unknown as [string, string, "system" | "scenarios"];
+    dirs.set(dir, { ...dirs.get(dir), [kind]: text });
+  }
+  return [...dirs.entries()]
+    .filter(([, f]) => f.system !== undefined)
+    .map(([dir, f]) => buildEntry(dir, f.system!, f.scenarios))
+    .sort((a, b) => a.dir.localeCompare(b.dir));
+}
+
+function buildEntry(dir: string, systemText: string, scenariosText: string | undefined): SystemEntry {
+  const entry: SystemEntry = {
+    dir,
+    name: dir,
+    revision: hash(`${systemText}\u0000${scenariosText ?? ""}`),
+    definition: undefined,
+    system: null,
+    warnings: [],
+    systemProblems: [],
+    scenarios: [],
+    scenarioProblems: [],
+  };
+
+  const parsedSystem = parseJson(systemText);
+  if (!parsedSystem.ok) {
+    entry.systemProblems.push({ file: "system.json", path: "(file)", message: parsedSystem.message });
+    return entry;
+  }
+  entry.definition = parsedSystem.value;
+  const name = (parsedSystem.value as { name?: unknown } | null)?.name;
+  if (typeof name === "string" && name.trim()) entry.name = name;
+
+  const validation = validateSystem(parsedSystem.value);
+  if (!validation.ok) {
+    entry.systemProblems.push(...validation.errors.map((e) => ({ file: "system.json" as const, ...e })));
+    return entry;
+  }
+  entry.system = validation.system;
+  entry.warnings = validation.warnings;
+
+  if (scenariosText === undefined) {
+    entry.scenarioProblems.push({ file: "scenarios.json", path: "(file)", message: "No scenarios.json in this directory." });
+    return entry;
+  }
+  const parsedScenarios = parseJson(scenariosText);
+  if (!parsedScenarios.ok) {
+    entry.scenarioProblems.push({ file: "scenarios.json", path: "(file)", message: parsedScenarios.message });
+    return entry;
+  }
+  const scenarioValidation = validateScenarioFile(validation.system, parsedScenarios.value);
+  if (scenarioValidation.ok) entry.scenarios = scenarioValidation.scenarios;
+  else entry.scenarioProblems.push(...scenarioValidation.errors.map((e) => ({ file: "scenarios.json" as const, ...e })));
+  return entry;
+}
+
+type ParseResult = { ok: true; value: unknown } | { ok: false; message: string };
+
+/** JSON.parse with a "line L, column C" location in the error message. */
+export function parseJson(text: string): ParseResult {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (err) {
+    const raw = (err as Error).message;
+    const position = /position (\d+)/.exec(raw);
+    if (position && !/line \d+/.test(raw)) {
+      const before = text.slice(0, Number(position[1]));
+      const line = before.split("\n").length;
+      const column = before.length - before.lastIndexOf("\n");
+      return { ok: false, message: `Invalid JSON at line ${line}, column ${column}: ${raw}` };
+    }
+    return { ok: false, message: `Invalid JSON: ${raw}` };
+  }
+}
+
+/** FNV-1a: a short, stable content fingerprint (not a security hash). */
+function hash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}

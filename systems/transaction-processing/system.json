@@ -1,7 +1,7 @@
 {
   "id": "transaction-processing",
   "name": "Transaction Processing",
-  "description": "Fictional transaction flow: validate, check funds, score fraud risk, screen for compliance, then reserve funds on the ledger. All services are mocked.",
+  "description": "Fictional transaction flow: validate, check the account is open, check funds, score fraud risk, screen for compliance, then reserve funds on the ledger. All services are mocked.",
   "maxSteps": 50,
   "components": [
     {
@@ -23,9 +23,21 @@
       "id": "compliance",
       "label": "Compliance Screening",
       "description": "Screens transactions against compliance rules."
+    },
+    {
+      "id": "account-service",
+      "label": "Account Service",
+      "description": "Holds account lifecycle status."
     }
   ],
   "operations": [
+    {
+      "id": "getAccountStatus",
+      "component": "account-service",
+      "label": "Get account status",
+      "description": "Returns the account's lifecycle status: \"OPEN\", \"CLOSED\", \"IN_CLOSURE\" or \"SEIZED\". Any other value (including \"unavailable\" or \"timeout\" when the service cannot answer) is treated as unknown.",
+      "response": { "status": "OPEN" }
+    },
     {
       "id": "getBalance",
       "component": "ledger",
@@ -105,8 +117,45 @@
       "label": "Currency supported?",
       "component": "transaction-service",
       "condition": { "left": { "ref": "input.currency" }, "op": "in", "right": { "value": ["GBP", "EUR", "USD"] } },
-      "onTrue": "get-balance",
+      "onTrue": "get-account-status",
       "onFalse": "reject-unsupported-currency"
+    },
+    {
+      "id": "get-account-status",
+      "type": "service",
+      "label": "Retrieve account status",
+      "component": "transaction-service",
+      "target": "account-service",
+      "operation": "getAccountStatus",
+      "next": "check-account-status-is-string"
+    },
+    {
+      "id": "check-account-status-is-string",
+      "type": "decision",
+      "label": "Account status is readable?",
+      "description": "A missing or non-text status cannot be classified, so it is treated as unknown.",
+      "component": "transaction-service",
+      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "hasType", "right": { "value": "string" } },
+      "onTrue": "check-account-open",
+      "onFalse": "reject-account-status-unknown"
+    },
+    {
+      "id": "check-account-open",
+      "type": "decision",
+      "label": "Account open?",
+      "component": "transaction-service",
+      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "in", "right": { "value": ["OPEN"] } },
+      "onTrue": "get-balance",
+      "onFalse": "check-account-status-known"
+    },
+    {
+      "id": "check-account-status-known",
+      "type": "decision",
+      "label": "Account closed, in closure or seized?",
+      "component": "transaction-service",
+      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "in", "right": { "value": ["CLOSED", "IN_CLOSURE", "SEIZED"] } },
+      "onTrue": "reject-account-invalid-status",
+      "onFalse": "reject-account-status-unknown"
     },
     {
       "id": "get-balance",
@@ -295,6 +344,24 @@
       "label": "Reject: unsupported currency",
       "component": "transaction-service",
       "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "unsupported_currency" } },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-account-invalid-status",
+      "type": "stateUpdate",
+      "label": "Reject: account not open",
+      "description": "The account is CLOSED, IN_CLOSURE or SEIZED.",
+      "component": "transaction-service",
+      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "account_invalid_status" } },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-account-status-unknown",
+      "type": "stateUpdate",
+      "label": "Reject: account status unknown",
+      "description": "The account service returned no status, a non-text status, an unrecognised status, or could not answer.",
+      "component": "transaction-service",
+      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "account_status_unknown" } },
       "next": "rejected"
     },
     {

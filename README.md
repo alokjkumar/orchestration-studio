@@ -2,9 +2,9 @@
 
 An AI-native prototyping harness that lets Platform Product Managers model, simulate, test and communicate system behaviour without writing code.
 
-You describe a proposed system change to Claude Code in plain language. Claude edits a **declarative JSON system definition**, and a **reusable simulation engine** executes it against **scenarios**, producing a full execution trace. A visualisation layer will render those traces in a later phase.
+You describe a proposed system change to Claude Code in plain language. Claude edits a **declarative JSON system definition**, and a **reusable simulation engine** executes it against **scenarios**, producing a full execution trace. A **browser-based workflow interface** shows the definition as a diagram and visualises each run, updating live as the definition changes.
 
-> **Phase 1 (current):** a proof of concept of the simulation engine. There is no frontend, server, database or external integration. All services are deterministic mocks, and no real financial transactions take place.
+> **Status:** the engine is complete (Phase 1). Phase 3 milestone 1 adds the workflow interface. There is no backend server, database or external integration, and the interface is a local development tool. All services are deterministic mocks, and no real financial transactions take place.
 
 ## Installation
 
@@ -23,6 +23,8 @@ npm run simulate -- --list                        # list scenarios of the defaul
 npm run simulate -- <scenario>                    # run a scenario and print its trace
 npm run simulate -- <scenario> --json             # print the raw result as JSON
 npm run simulate -- <scenario> --system <dir>     # use another system directory
+npm run dev                                       # start the workflow interface (http://localhost:5173)
+npm run build                                     # static build of the interface (web/dist)
 ```
 
 A system directory contains `system.json` and `scenarios.json`. The CLI exits with:
@@ -60,6 +62,33 @@ if (result.status === "completed") console.log(result.outcome.result, result.out
 const failures = checkExpectations(result, scenario.expect); // [] when every expectation is met
 ```
 
+## Workflow interface
+
+`npm run dev` starts a local browser interface for exploring systems. It runs the same engine in the browser; there is no server-side logic and nothing is saved.
+
+- **Discovery.** Every `systems/<dir>/` that contains a `system.json` appears in the System picker, with its scenarios in the Scenario picker. Adding a system needs no frontend change.
+- **Diagram.** The definition is drawn as a directed graph with automatic layout (vertical or horizontal), so definitions contain no coordinates.
+  - Node types differ by shape and label. Decision branches are labelled `true` / `false`, and component ownership is shown as coloured chips.
+  - The executed path is highlighted with step numbers, and untaken nodes are faded.
+  - Toolbar: **Fit workflow**, **Fit executed path**, **Executed path only** (lays out just the path).
+  - The initial view starts at the trigger at a legible zoom for screen sharing.
+- **Simulation controls.** Inputs are generated from the system's input metadata, and every service operation has a mocked response you can customise.
+  - **Advanced options** expose omitted inputs, raw JSON values, and per-field types for mocked responses (text, number, true/false, null, JSON, or **missing**). Null and absent fields stay distinct.
+  - **Reset to scenario** discards temporary edits. Edits are never written to disk.
+- **Live simulation.** The result is recomputed instantly whenever the definition, the scenario or an input changes; there is no Run button.
+  - A **business outcome** (any `result`, such as `accepted` or `pending_review`) is shown separately from a **simulation error** (the engine could not execute the definition).
+  - While any input is malformed (e.g. `12a` in a number field), no result is shown.
+  - Scenario expectations are checked when the scenario is unmodified.
+- **Live updates.** Edits to `systems/*/system.json` and `scenarios.json` appear without a reload. This includes new or deleted system directories.
+  - Temporary edits are reconciled with the change:
+    - values you haven't changed reload from the scenario file;
+    - new inputs and operations are added;
+    - removed ones are dropped;
+    - your edits are kept while still compatible;
+    - every discarded edit is announced in a banner.
+  - A temporarily invalid file shows the last valid diagram, dimmed, with its errors, and no simulation result.
+- **Browsers.** Current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more. It isn't designed for mobile.
+
 ## Project structure
 
 ```
@@ -79,6 +108,10 @@ tests/
   systems.test.ts                      runs every scenario of every system in systems/
   boundaries.test.ts                   enforces that framework tests never read systems/
 scripts/simulate.ts CLI
+web/               workflow interface (React, Vite, React Flow, dagre); no business logic
+  src/lib/         pure, unit-tested logic: discovery, graph, layout, execution overlay,
+                   run configuration, reconciliation, session sync
+  src/components/  React components
 ```
 
 ---
@@ -338,7 +371,15 @@ Error codes:
 - A decision evaluates a single condition. There is no `and` / `or`.
 - Only `add` and `subtract` actions are available.
 - The engine doesn't enforce that a state key keeps the same value type across writes.
-- No async processing, retries, parallel branches, real-time behaviour or visualisation.
+- No async processing, retries, parallel branches or real-time behaviour.
+
+### Workflow interface (Phase 3, milestone 1)
+
+- Live refresh needs the dev server (`npm run dev`). `npm run build` produces a static snapshot of the systems present at build time.
+- Large, mostly linear workflows are tall. The initial view favours legibility, so use **Fit workflow** for the overview.
+- The diagram is read-only. Nodes cannot be dragged and definitions cannot be edited in the browser.
+- Temporary edits live only in the browser tab. Reloading the page restores the selected scenario.
+- No sequence diagrams or current-versus-proposed comparison yet.
 
 ## License
 

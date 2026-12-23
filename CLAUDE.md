@@ -4,17 +4,21 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-Orchestration Studio lets Platform PMs describe system changes in natural language. Claude turns those descriptions into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. We are in **Phase 1: simulation engine proof of concept**. There is no frontend yet. The README is the authoritative reference for the schema, scenarios and results.
+Orchestration Studio lets Platform PMs describe system changes in natural language. Claude turns those descriptions into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. The engine is complete (Phase 1). **Phase 3 milestone 1** added a browser **workflow interface** (`web/`) that draws each system as a diagram and runs the engine live in the browser. The README is the authoritative reference for the schema, scenarios and results.
 
 ## Commands
 
 ```sh
-npm test                 # vitest: framework tests + system scenario tests
-npm run typecheck        # tsc --noEmit
+npm test                 # vitest: framework, system scenario and web/ logic tests
+npm run typecheck        # tsc for engine/tests/scripts, then for web/
 npm run simulate -- <scenario> [--system <dir>] [--json] | --list
+npm run dev              # workflow interface at http://localhost:5173 (live-reloads systems/)
+npm run build            # static build of the interface into web/dist
 ```
 
-Run all three before reporting work as done.
+Run `npm test`, `npm run typecheck` and `npm run simulate` before reporting work as done. Also run `npm run build` if `web/` changed.
+
+**Edits to `systems/` show up live** in a running `npm run dev`: no restart and no frontend change. That includes new system directories, new inputs, operations, components and scenarios. A PM can watch the diagram and results update as you edit a definition, so keep each file write valid JSON where practical. A briefly invalid file is shown as "out of date" rather than breaking the app.
 
 ## Architecture
 
@@ -28,6 +32,13 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`.
 - `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
 - `scripts/simulate.ts` is the CLI. It is the only non-test code that does file I/O.
+- `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `checkExpectations` and `nodeTransitions` from the engine and only maps their output to the screen.
+  - `web/src/lib/` holds pure, unit-tested modules:
+    - `discovery` turns raw files into system entries;
+    - `graph` and `layout` build the diagram;
+    - `execution` maps a trace to nodes and edges;
+    - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes.
+  - `web/src/lib/sources.ts` is the only Vite-specific code: it loads `systems/*/{system,scenarios}.json` as raw text through `import.meta.glob`. `web/vite.config.ts` adds `systems/` to the dev server's watcher.
 - `tests/` holds two kinds of tests that must stay separate (see "Testing").
 
 ## Hard constraints
@@ -39,20 +50,27 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - **No type coercion.** Comparisons and arithmetic follow the rules in the README. Integers must be safe integers. Money is in integer minor units.
 - **Safe references.** Path segments are identifiers. `__proto__`, `prototype` and `constructor` are rejected. Lookups use `Object.hasOwn`.
 - **Outcome `result` values are opaque strings.** Never special-case `accepted` or `rejected` in the engine.
-- **Out of scope:** frontend, diagrams, backend or server, database, external integrations, real money, async processing, retries, parallel execution, and real-time simulation. Flag requests that need these instead of building them.
-- **Minimal dependencies:** runtime is `zod` only. Ask before adding a dependency.
+- **No business logic in `web/`.** The frontend never evaluates conditions, branches or outcomes itself, and never special-cases a particular system, outcome or field name. Everything system-specific comes from the definition.
+- **Out of scope:**
+  - backend or server, database, external integrations, real money, embedded AI;
+  - async processing, retries, parallel execution, real-time simulation;
+  - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits.
+
+  Flag requests that need these instead of building them.
+- **Minimal dependencies:** the engine's runtime dependency is `zod` only. The interface adds `react`, `react-dom`, `@xyflow/react` and `@dagrejs/dagre` (plus `vite` and `@vitejs/plugin-react` for development). Ask before adding a dependency.
+- **npm lockfile bug:** if a native-binding error (rolldown) appears after `npm install <pkg>`, regenerate the lockfile: `rm -rf node_modules package-lock.json && npm install` (npm/cli#4828).
 
 ## Where changes go
 
 **Default: change only `systems/`.** PM requests ("add a fraud check", "time out to manual review", "support CHF") are met by editing JSON definitions, scenarios and requirements.
 
-**Do not modify `engine/` unless the user explicitly authorises an engine change.** This applies even when an engine change looks small or convenient. If a request can't be expressed with the current vocabulary:
+**Do not modify `engine/` or `web/` unless the user explicitly authorises an engine or interface change.** This applies even when an engine change looks small or convenient. If a request can't be expressed with the current vocabulary:
 1. Stop before editing any engine file.
 2. Explain what is missing (for example: an `and` condition, a new action, nested state).
 3. Offer a definition-only workaround if one exists (for example: chained decisions instead of `and`).
 4. Ask for authorisation.
 
-Changes to `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to framework tests, `tests/fixtures/`, `tests/helpers.ts`, `tests/system-helpers.ts`, `tests/boundaries.test.ts`, `tests/systems.test.ts`, `scripts/` or project configuration do.
+Changes to `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to framework tests, `tests/fixtures/`, `tests/helpers.ts`, `tests/system-helpers.ts`, `tests/boundaries.test.ts`, `tests/systems.test.ts`, `scripts/`, `web/` or project configuration do.
 
 ## Changing a system's behaviour (the usual task)
 
@@ -103,6 +121,9 @@ There are two kinds of test. Keep them apart.
 - **`tests/fixtures/reference-flow.json` is frozen.** It is a realistic multi-step flow that uses every node type, and framework assertions pin its exact values (balances, node ids, reasons). Don't edit it to mirror business changes. If a framework test needs something new, prefer an inline system or a new fixture file over changing this one.
 - **Business changes are covered by scenarios.** Add or adjust scenarios in `systems/<name>/scenarios.json`. `tests/systems.test.ts` picks them up automatically, so a new system directory is tested with no code change. Put cross-scenario business rules (e.g. "funds are only reserved on acceptance") in `systems/<name>/<name>.test.ts`. Load the system with `loadSystem(basename(import.meta.dirname))` from `tests/system-helpers.ts` so the directory stays portable. Update those rules when requirements change.
 - **When a framework test fails after a `systems/` edit**, that is a boundary leak, not a reason to change the assertion. Report it.
+- **Interface tests** are in `web/src/lib/*.test.ts` and run in Node (no DOM).
+  - Most use the frozen `tests/fixtures/reference-flow.json` or inline systems, via `web/src/lib/test-fixtures.ts`.
+  - The exception is `systems.smoke.test.ts`. It is generic over every directory in `systems/` and checks that each system's graph builds and every scenario's trace maps onto it. It makes no system-specific assertions, so a new system is covered automatically. If it fails after a `systems/` edit, the definition likely has a problem the interface can't draw. Report it rather than editing the test.
 
 ## Extending the engine (only with explicit authorisation)
 
