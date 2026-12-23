@@ -31,6 +31,15 @@ describe(`${SYSTEM} coverage`, () => {
       "compliance-rejection",
       "compliance-timeout",
       "ledger-failure",
+      "high-fraud-risk",
+      "fraud-risk-at-threshold",
+      "fraud-risk-below-threshold",
+      "fraud-risk-fractional-below-threshold",
+      "fraud-risk-fractional-at-or-above-threshold",
+      "fraud-score-negative",
+      "fraud-score-above-maximum",
+      "fraud-score-null",
+      "fraud-service-unavailable",
     ]) {
       expect(names).toContain(required);
     }
@@ -57,6 +66,48 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
     } else {
       expect(reservations).toEqual([]);
       if (result.finalState) expect(result.finalState.reservedAmount).toBe(0);
+    }
+  });
+
+  it("scores fraud risk after the funds check and before compliance, and holds high risk for review (BR-9, BR-10, BR-11)", () => {
+    const at = (id: string) => result.trace.findIndex((e) => e.nodeId === id);
+    const fraud = result.trace.find((e) => e.nodeId === "score-fraud-risk");
+    const compliance = at("screen-compliance");
+    if (compliance !== -1) {
+      // Compliance only ever runs after a lower-risk fraud score.
+      expect(at("score-fraud-risk")).toBeGreaterThan(at("check-funds"));
+      expect(at("score-fraud-risk")).toBeLessThan(compliance);
+      expect(fraud?.nodeType === "service" && fraud.response.riskScore).toBeLessThan(80);
+    }
+    // A *valid* (0–100) score of 80 or more is high risk. Out-of-range scores are invalid responses (BR-13, BR-14).
+    const score = fraud?.nodeType === "service" ? fraud.response.riskScore : undefined;
+    if (fraud?.nodeType === "service" && fraud.response.status === "ok" && typeof score === "number" && score >= 80 && score <= 100) {
+      expect(result.status === "completed" && result.outcome).toMatchObject({ result: "pending_review", reason: "high_fraud_risk" });
+      expect(compliance).toBe(-1);
+    }
+  });
+
+  it("classifies every fraud response into exactly one route, with no funds reserved on review (BR-10 to BR-16)", () => {
+    const fraud = result.trace.find((e) => e.nodeId === "score-fraud-risk");
+    if (fraud?.nodeType !== "service") return;
+    // A fraud service failure is always a business outcome, never a simulation error.
+    expect(result.status).toBe("completed");
+    if (result.status !== "completed") return;
+
+    const { status, riskScore } = fraud.response;
+    const validScore = status === "ok" && typeof riskScore === "number" && riskScore >= 0 && riskScore <= 100;
+    let expectedReview: string | null = null;
+    if (status === "unavailable" || status === "timeout") expectedReview = "fraud_service_unavailable";
+    else if (!validScore) expectedReview = "invalid_fraud_response";
+    else if ((riskScore as number) >= 80) expectedReview = "high_fraud_risk";
+
+    if (expectedReview) {
+      expect(result.outcome).toMatchObject({ result: "pending_review", reason: expectedReview });
+      expect(result.finalState).toMatchObject({ status: "pending_review", reservedAmount: 0, reviewReason: expectedReview });
+      expect(result.trace.some((e) => e.nodeId === "screen-compliance")).toBe(false);
+    } else {
+      expect(result.trace.some((e) => e.nodeId === "screen-compliance")).toBe(true);
+      expect(result.finalState?.reviewReason === null || result.outcome.reason === "compliance_timeout").toBe(true);
     }
   });
 });

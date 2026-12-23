@@ -6,8 +6,8 @@
       "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null },
-        "visited": ["get-balance", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
+        "visited": ["get-balance", "score-fraud-risk", "check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
       }
     },
     {
@@ -17,7 +17,7 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
         "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["check-currency", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
       }
     },
     {
@@ -27,7 +27,7 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
         "state": { "status": "rejected", "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["check-currency", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
       }
     },
     {
@@ -37,7 +37,7 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "unsupported_currency" },
         "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["get-balance", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
       }
     },
     {
@@ -49,7 +49,7 @@
         "outcome": { "result": "rejected", "reason": "insufficient_funds" },
         "state": { "status": "rejected", "availableBalance": 1000, "reservedAmount": 0 },
         "visited": ["get-balance", "check-funds"],
-        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+        "notVisited": ["score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
       }
     },
     {
@@ -62,6 +62,397 @@
       }
     },
     {
+      "name": "high-fraud-risk",
+      "description": "A fraud risk score of 95 holds the transaction for manual review before compliance screening; no funds are reserved.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 95 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "high_fraud_risk"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
+        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"]
+      }
+    },
+    {
+      "name": "fraud-risk-at-threshold",
+      "description": "A risk score of exactly 80 is high risk and is held for review (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 80 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "high_fraud_risk"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
+        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"]
+      }
+    },
+    {
+      "name": "fraud-risk-maximum",
+      "description": "The maximum risk score of 100 is held for review (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 100 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "high_fraud_risk"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
+        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"]
+      }
+    },
+    {
+      "name": "fraud-risk-below-threshold",
+      "description": "A risk score of 79 is lower risk; the transaction continues through the existing flow and is accepted (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 79 } },
+      "expect": {
+        "outcome": { "result": "accepted", "reason": null },
+        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
+        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
+        "notVisited": ["hold-for-fraud-review"]
+      }
+    },
+    {
+      "name": "fraud-risk-minimum",
+      "description": "The minimum risk score of 0 continues through the existing flow and is accepted (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 0 } },
+      "expect": {
+        "outcome": { "result": "accepted", "reason": null },
+        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500 },
+        "notVisited": ["hold-for-fraud-review"]
+      }
+    },
+    {
+      "name": "high-fraud-risk-with-compliance-failure",
+      "description": "High fraud risk is held for review even when compliance would fail, because compliance screening is never called.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 90 }, "screenTransaction": { "status": "failed" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
+        "state": { "status": "pending_review", "reservedAmount": 0, "rejectionReason": null },
+        "notVisited": ["screen-compliance", "reject-compliance-failed", "rejected"]
+      }
+    },
+    {
+      "name": "low-fraud-risk-ledger-failure",
+      "description": "Lower-risk transactions still get the existing ledger-failure handling.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 50 }, "reserveFunds": { "status": "failed" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "ledger_failure" },
+        "state": { "status": "rejected", "reservedAmount": 0, "reviewReason": null },
+        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "reject-ledger-failure"],
+        "notVisited": ["hold-for-fraud-review", "mark-accepted"]
+      }
+    },
+    {
+      "name": "insufficient-funds-skips-fraud-scoring",
+      "description": "Fraud scoring runs only after funds are confirmed: with insufficient funds the transaction is rejected even if the score would be high.",
+      "input": { "amount": 50000, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getBalance": { "availableBalance": 1000 }, "scoreTransaction": { "status": "ok", "riskScore": 99 } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "insufficient_funds" },
+        "state": { "status": "rejected", "reservedAmount": 0, "reviewReason": null },
+        "notVisited": ["score-fraud-risk", "hold-for-fraud-review", "pending-review"]
+      }
+    },
+    {
+      "name": "fraud-risk-fractional-below-threshold",
+      "description": "A fractional score of 79.99 is valid and below the threshold, so the transaction continues and is accepted (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 79.99 } },
+      "expect": {
+        "outcome": { "result": "accepted", "reason": null },
+        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
+        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
+        "notVisited": ["hold-for-fraud-review", "hold-for-invalid-fraud-response", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-risk-fractional-at-or-above-threshold",
+      "description": "A fractional score of 80.5 is valid and high risk, so the transaction is held for review.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 80.5 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "high_fraud_risk"
+        },
+        "visited": ["check-fraud-score-maximum", "check-fraud-risk", "hold-for-fraud-review"],
+        "notVisited": ["screen-compliance", "reserve-funds", "mark-accepted", "hold-for-invalid-fraud-response", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-negative",
+      "description": "A score of -0.01 is below the valid range, so it is an invalid fraud response (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": -0.01 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-above-maximum",
+      "description": "A score of 100.01 is above the valid range, so it is an invalid fraud response rather than high risk (boundary).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 100.01 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-null",
+      "description": "A null score is a missing score, so it is an invalid fraud response.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": null } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-response-unknown-status",
+      "description": "A status other than ok, unavailable or timeout is an invalid fraud response, even with a valid-looking score.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "degraded", "riskScore": 10 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable", "check-fraud-score-is-number"]
+      }
+    },
+    {
+      "name": "fraud-score-field-missing",
+      "description": "The response has status ok but no riskScore field, so it is an invalid fraud response, not a simulation error.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-score-is-number", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-not-a-number",
+      "description": "A score sent as text (\"85\") is not a number, so it is an invalid fraud response rather than high risk.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": "85" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-score-is-number", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-boolean",
+      "description": "A boolean score is an invalid fraud response.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": true } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-score-is-number", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-score-object",
+      "description": "A structured (object) score is an invalid fraud response.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "ok", "riskScore": { "value": 95 } } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-score-is-number", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-status-missing",
+      "description": "A response with a score but no status is an invalid fraud response, even though the score is high.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "riskScore": 95 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-status-is-string", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-response-empty",
+      "description": "An empty response is an invalid fraud response.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": {} },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-status-is-string", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-status-not-text",
+      "description": "A numeric status (503) is an invalid fraud response.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": 503, "riskScore": 10 } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "invalid_fraud_response" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "invalid_fraud_response"
+        },
+        "visited": ["score-fraud-risk", "check-fraud-status-is-string", "hold-for-invalid-fraud-response", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-fraud-service-unavailable"]
+      }
+    },
+    {
+      "name": "fraud-service-unavailable",
+      "description": "The fraud service reports it is unavailable (a simulated service failure, not an engine error), so the transaction is held for review.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "unavailable" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "fraud_service_unavailable"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-fraud-service-unavailable", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-invalid-fraud-response", "check-fraud-response-ok", "check-fraud-score-is-number"]
+      }
+    },
+    {
+      "name": "fraud-service-timeout",
+      "description": "The fraud service times out, which counts as unavailability, so the transaction is held for review.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "timeout" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "fraud_service_unavailable"
+        },
+        "visited": ["check-funds", "score-fraud-risk", "hold-for-fraud-service-unavailable", "pending-review"],
+        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-invalid-fraud-response", "check-fraud-response-ok"]
+      }
+    },
+    {
+      "name": "fraud-service-unavailable-exact-balance",
+      "description": "An unavailable fraud service on a full-balance transaction leaves the balance untouched and reserves nothing.",
+      "input": { "amount": 10000, "currency": "USD", "accountId": "acc-001" },
+      "mocks": { "scoreTransaction": { "status": "unavailable" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "reviewReason": "fraud_service_unavailable"
+        },
+        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+      }
+    },
+    {
       "name": "compliance-rejection",
       "description": "Compliance screening fails the transaction.",
       "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
@@ -69,20 +460,43 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "compliance_failed" },
         "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
-        "visited": ["screen-compliance", "check-compliance-passed"],
+        "visited": ["score-fraud-risk", "screen-compliance", "check-compliance-passed"],
         "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted"]
       }
     },
     {
       "name": "compliance-timeout",
-      "description": "Compliance screening times out; the transaction is rejected.",
+      "description": "Compliance screening times out; the transaction is held for manual review with no funds reserved.",
       "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
       "mocks": { "screenTransaction": { "status": "timeout" } },
       "expect": {
-        "outcome": { "result": "rejected", "reason": "compliance_timeout" },
-        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
-        "visited": ["screen-compliance", "check-compliance-timeout"],
-        "notVisited": ["check-compliance-passed", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+        "outcome": { "result": "pending_review", "reason": "compliance_timeout" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "compliance_timeout"
+        },
+        "visited": ["score-fraud-risk", "screen-compliance", "check-compliance-timeout", "hold-for-compliance-review", "pending-review"],
+        "notVisited": ["check-compliance-passed", "reserve-funds", "check-reservation", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review"]
+      }
+    },
+    {
+      "name": "compliance-timeout-exact-balance",
+      "description": "A timeout on a transaction for the full available balance is still held for review, and the balance stays untouched.",
+      "input": { "amount": 10000, "currency": "USD", "accountId": "acc-001" },
+      "mocks": { "screenTransaction": { "status": "timeout" } },
+      "expect": {
+        "outcome": { "result": "pending_review", "reason": "compliance_timeout" },
+        "state": {
+          "status": "pending_review",
+          "availableBalance": 10000,
+          "reservedAmount": 0,
+          "rejectionReason": null,
+          "reviewReason": "compliance_timeout"
+        },
+        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review"]
       }
     },
     {
