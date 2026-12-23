@@ -1,0 +1,437 @@
+{
+  "scenarios": [
+    {
+      "name": "successful-onboarding",
+      "description": "A new customer registers from the mobile app. The directory has no account for the email, so the Account Service creates one.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "expect": {
+        "outcome": {
+          "result": "onboarded",
+          "reason": null
+        },
+        "state": {
+          "status": "onboarded",
+          "reason": null,
+          "accountId": "acct-0001"
+        },
+        "visited": [
+          "find-customer",
+          "check-customer-not-found",
+          "create-account",
+          "mark-onboarded"
+        ]
+      }
+    },
+    {
+      "name": "existing-customer",
+      "description": "The directory already has an account for this email, so the customer is told to sign in and no account is created.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "findCustomer": {
+          "status": "found"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "sign_in_required",
+          "reason": "account_exists"
+        },
+        "state": {
+          "status": "sign_in_required",
+          "reason": "account_exists",
+          "accountId": null
+        },
+        "visited": [
+          "find-customer",
+          "check-customer-exists",
+          "mark-sign-in-required"
+        ],
+        "notVisited": [
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "invalid-registration-missing-name",
+      "description": "The registration has an empty name. It is rejected before any service is called.",
+      "input": {
+        "fullName": "",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "expect": {
+        "outcome": {
+          "result": "rejected",
+          "reason": "missing_name"
+        },
+        "state": {
+          "status": "rejected",
+          "reason": "missing_name",
+          "accountId": null
+        },
+        "visited": [
+          "reject-missing-name"
+        ],
+        "notVisited": [
+          "find-customer",
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "invalid-registration-missing-email",
+      "description": "The registration has an empty email address. It is rejected before any service is called.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "",
+        "sourceProduct": "mobile-app"
+      },
+      "expect": {
+        "outcome": {
+          "result": "rejected",
+          "reason": "missing_email"
+        },
+        "state": {
+          "status": "rejected",
+          "reason": "missing_email",
+          "accountId": null
+        },
+        "visited": [
+          "reject-missing-email"
+        ],
+        "notVisited": [
+          "find-customer",
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "invalid-registration-missing-source-product",
+      "description": "The registration has an empty originating product. It is rejected before any service is called.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": ""
+      },
+      "expect": {
+        "outcome": {
+          "result": "rejected",
+          "reason": "missing_source_product"
+        },
+        "state": {
+          "status": "rejected",
+          "reason": "missing_source_product",
+          "accountId": null
+        },
+        "visited": [
+          "reject-missing-source-product"
+        ],
+        "notVisited": [
+          "find-customer",
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "invalid-registration-all-missing",
+      "description": "Every field is empty. Validation stops at the first problem (the name), so only that reason is reported.",
+      "input": {
+        "fullName": "",
+        "email": "",
+        "sourceProduct": ""
+      },
+      "expect": {
+        "outcome": {
+          "result": "rejected",
+          "reason": "missing_name"
+        },
+        "state": {
+          "status": "rejected",
+          "reason": "missing_name",
+          "accountId": null
+        },
+        "notVisited": [
+          "check-email-present",
+          "find-customer"
+        ]
+      }
+    },
+    {
+      "name": "malformed-request",
+      "description": "The request has no email field at all. Malformed input is refused before the flow starts; it is not a rejected registration.",
+      "input": {
+        "fullName": "Alex Example",
+        "sourceProduct": "mobile-app"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_INPUT"
+        },
+        "notVisited": [
+          "receive-registration"
+        ]
+      }
+    },
+    {
+      "name": "directory-unavailable",
+      "description": "The Customer Directory is unavailable. Without knowing whether an account exists, onboarding fails and no account is created.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "findCustomer": {
+          "status": "unavailable"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "directory_unavailable"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "directory_unavailable",
+          "accountId": null
+        },
+        "visited": [
+          "check-directory-unavailable",
+          "fail-directory-unavailable"
+        ],
+        "notVisited": [
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "directory-timeout",
+      "description": "The Customer Directory times out, which is treated the same as unavailable. No account is created.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "findCustomer": {
+          "status": "timeout"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "directory_unavailable"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "directory_unavailable",
+          "accountId": null
+        },
+        "notVisited": [
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "directory-response-missing-status",
+      "description": "The directory answers without a status. It is an invalid response, so no account is created (a business outcome, not a simulation error).",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "findCustomer": {}
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "directory_invalid_response"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "directory_invalid_response",
+          "accountId": null
+        },
+        "visited": [
+          "check-directory-status-readable",
+          "fail-directory-invalid-response"
+        ],
+        "notVisited": [
+          "create-account"
+        ]
+      }
+    },
+    {
+      "name": "directory-response-unrecognised-status",
+      "description": "The directory returns \"FOUND\". Statuses are case-sensitive, so this is an invalid response rather than an existing customer, and no account is created.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "findCustomer": {
+          "status": "FOUND"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "directory_invalid_response"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "directory_invalid_response",
+          "accountId": null
+        },
+        "visited": [
+          "check-directory-unavailable",
+          "fail-directory-invalid-response"
+        ],
+        "notVisited": [
+          "create-account",
+          "mark-sign-in-required"
+        ]
+      }
+    },
+    {
+      "name": "account-creation-failed",
+      "description": "The directory confirms there is no account, but the Account Service reports that the account could not be created.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "createAccount": {
+          "status": "failed"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "account_creation_failed"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "account_creation_failed",
+          "accountId": null
+        },
+        "visited": [
+          "create-account",
+          "check-account-creation-failed",
+          "fail-account-creation"
+        ],
+        "notVisited": [
+          "mark-onboarded"
+        ]
+      }
+    },
+    {
+      "name": "account-service-unavailable",
+      "description": "The Account Service times out. Onboarding fails as a service availability problem, distinct from a refused creation.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "createAccount": {
+          "status": "timeout"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "account_service_unavailable"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "account_service_unavailable",
+          "accountId": null
+        },
+        "visited": [
+          "check-account-service-unavailable",
+          "fail-account-service-unavailable"
+        ],
+        "notVisited": [
+          "mark-onboarded"
+        ]
+      }
+    },
+    {
+      "name": "account-created-without-id",
+      "description": "The Account Service reports \"created\" but returns no account ID. The response is invalid, so the customer is not reported as onboarded.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "createAccount": {
+          "status": "created"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "account_invalid_response"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "account_invalid_response",
+          "accountId": null
+        },
+        "visited": [
+          "check-account-id-readable",
+          "fail-account-invalid-response"
+        ],
+        "notVisited": [
+          "mark-onboarded"
+        ]
+      }
+    },
+    {
+      "name": "account-response-unrecognised-status",
+      "description": "The Account Service returns an unrecognised status (\"pending\"). It is an invalid response, not a success.",
+      "input": {
+        "fullName": "Alex Example",
+        "email": "alex@example.com",
+        "sourceProduct": "mobile-app"
+      },
+      "mocks": {
+        "createAccount": {
+          "status": "pending",
+          "accountId": "acct-0002"
+        }
+      },
+      "expect": {
+        "outcome": {
+          "result": "failed",
+          "reason": "account_invalid_response"
+        },
+        "state": {
+          "status": "failed",
+          "reason": "account_invalid_response",
+          "accountId": null
+        },
+        "visited": [
+          "check-account-creation-failed",
+          "fail-account-invalid-response"
+        ],
+        "notVisited": [
+          "mark-onboarded"
+        ]
+      }
+    }
+  ]
+}
