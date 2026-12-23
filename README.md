@@ -70,7 +70,7 @@ const failures = checkExpectations(result, scenario.expect); // [] when every ex
 - **Diagram.** The definition is drawn as a directed graph with automatic layout (vertical or horizontal), so definitions contain no coordinates.
   - Node types differ by shape and label. Decision branches are labelled `true` / `false`, and component ownership is shown as coloured chips.
   - The executed path is highlighted with step numbers, and untaken nodes are faded.
-  - Toolbar: **Fit workflow**, **Fit executed path**, **Executed path only** (lays out just the path).
+  - Toolbar: **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Fit**, **Fit executed path**. The controls are independent of one another.
   - The initial view starts at the trigger at a legible zoom for screen sharing.
 - **Simulation controls.** Inputs are generated from the system's input metadata, and every service operation has a mocked response you can customise.
   - **Advanced options** expose omitted inputs, raw JSON values, and per-field types for mocked responses (text, number, true/false, null, JSON, or **missing**). Null and absent fields stay distinct.
@@ -79,7 +79,7 @@ const failures = checkExpectations(result, scenario.expect); // [] when every ex
   - A **business outcome** (any `result`, such as `accepted` or `pending_review`) is shown separately from a **simulation error** (the engine could not execute the definition).
   - While any input is malformed (e.g. `12a` in a number field), no result is shown.
   - Scenario expectations are checked when the scenario is unmodified.
-- **Live updates.** Edits to `systems/*/system.json` and `scenarios.json` appear without a reload. This includes new or deleted system directories.
+- **Live updates.** Edits to `systems/*/system.json`, `scenarios.json` and `presentation.json` appear without a reload. A `presentation.json` edit only redraws the diagram; it never touches the simulation session. This includes new or deleted system directories.
   - Temporary edits are reconciled with the change:
     - values you haven't changed reload from the scenario file;
     - new inputs and operations are added;
@@ -87,6 +87,14 @@ const failures = checkExpectations(result, scenario.expect); // [] when every ex
     - your edits are kept while still compatible;
     - every discarded edit is announced in a banner.
   - A temporarily invalid file shows the last valid diagram, dimmed, with its errors, and no simulation result.
+- **Workspace and Presenter modes.** The switch in the top bar changes only how the system is shown. Both modes share one simulation: the selected scenario, temporary inputs and mocked responses survive a mode switch. Each mode remembers its own view preferences (layout, collapse state, path view, direction).
+  - **Workspace** is the detailed interface: simulation controls, trace, node inspector and state.
+  - **Presenter** is for stakeholder screen sharing. It has a full-width canvas, large business labels, subprocesses collapsed on first use, a concise outcome banner (outcome, reason, ✓/✗ against the scenario) and no technical detail. **Show details** reveals step numbers, conditions and service calls. **Adjust scenario** opens the same input and mock editors in a drawer. `#/<system>/<scenario>?mode=presenter` opens Presenter directly.
+- **Subprocesses.** An optional `presentation.json` groups related steps into business-level subprocesses (see [Presentation metadata](#presentation-metadata-presentationjson)).
+  - A collapsed subprocess is one node. It is highlighted when any of its steps ran, and in Workspace it says how many of its steps ran and by which step it left. Its exits keep their targets; labels on them come from the metadata only.
+  - Expanding one subprocess keeps it in place on screen. An expanded subprocess is drawn as a frame around its steps, or as a header tag on its first step when a frame would also enclose unrelated steps.
+  - The Subprocess inspector lists the steps inside (with their step numbers in this run) and every exit, marking the one taken.
+- **Swimlanes.** One lane per component in the registry, in definition order. Each node sits in the lane of the component that **owns** it. A service call is drawn as a dashed arrow from the calling node to an *operation* pill in the **target** component's lane. The pill means "this operation was called (mocked)". It is not a workflow step, so the diagram never suggests that processing happens inside the target unless the definition gives that component nodes of its own. A pill is highlighted only when its underlying service call ran. In *Executed path only* view, calls that did not run are omitted. Swimlanes work collapsed and expanded.
 - **Browsers.** Current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more. It isn't designed for mobile.
 
 ## Project structure
@@ -101,6 +109,7 @@ systems/
     system.json    example system definition
     scenarios.json example scenarios with expectations
     requirements.md business rules in plain language
+    presentation.json optional business-level subprocess groupings (display only)
     transaction-processing.test.ts  business invariants of this system (optional; travels with the directory)
 tests/
   engine.test.ts, validation.test.ts   framework tests: inline systems and frozen fixtures only
@@ -110,7 +119,8 @@ tests/
 scripts/simulate.ts CLI
 web/               workflow interface (React, Vite, React Flow, dagre); no business logic
   src/lib/         pure, unit-tested logic: discovery, graph, layout, execution overlay,
-                   run configuration, reconciliation, session sync
+                   run configuration, reconciliation, session sync, presentation metadata
+                   (presentation), subprocess collapse (collapse), swimlanes, view state
   src/components/  React components
 ```
 
@@ -297,6 +307,48 @@ Cycles are allowed. `maxSteps` (or `simulate(..., { maxSteps })`) stops runaway 
 
 ---
 
+## Presentation metadata (`presentation.json`)
+
+An optional `systems/<dir>/presentation.json` groups related executable nodes into **subprocesses**: business-level steps that the interface can collapse into one node. It is display metadata only. The engine never reads it, so it cannot change simulation results, business rules or traces. A system without the file works unchanged.
+
+```jsonc
+{
+  "subprocesses": [
+    {
+      "id": "verify-account",               // identifier; must differ from every node id
+      "label": "Verify account",            // business-level name shown on the collapsed node
+      "description": "The account must be open.",   // optional
+      "nodes": ["get-account-status", "check-account-status-is-string", "check-account-open",
+                "check-account-status-known", "reject-account-invalid-status", "reject-account-status-unknown"],
+      "exits": [                            // optional business labels for exits
+        { "to": "rejected", "label": "Account not open" }
+      ]
+    }
+  ]
+}
+```
+
+The interface validates the file against the definition. A subprocess that breaks a rule is **not collapsed** and not framed: its steps are drawn normally, and a warning names the rule and location (e.g. `subprocesses[1] (verify-account).nodes[3]`). Valid subprocesses keep working. If the file itself is malformed, no subprocesses are shown.
+
+| Rule | Why |
+|---|---|
+| The file matches the schema exactly (unknown keys and reserved keys are rejected). | Same safety as definitions. |
+| `id` is unique and is not also a node id. | A collapsed subprocess shares the diagram's id space. |
+| `nodes` lists at least 2 distinct, existing nodes. | Catches stale references after a definition edit. |
+| No trigger or outcome nodes. | The start and the business outcomes always stay visible. |
+| A node belongs to at most one subprocess. Both overlapping subprocesses are disabled. | No overlapping or nested groups (MVP). |
+| All nodes have the same owning `component`. | A subprocess sits in exactly one swimlane. |
+| **Single entry:** every transition from outside lands on the same node. | Otherwise the collapsed node would hide where the flow enters. |
+| **Connected:** every node is reachable from the entry using transitions inside the subprocess. | No unrelated "bags" of nodes. |
+| At least one transition leaves the subprocess. | A subprocess that can never be left would hide a trap. |
+| Each `exits[].to` is a node outside the subprocess that one of its nodes transitions to, labelled at most once. | Labels must describe a real exit. |
+
+**How a subprocess is drawn.**
+- Transitions *into* a collapsed subprocess keep their branch label (e.g. `true` from "Sufficient funds?").
+- Transitions *out* of it are merged per target, and the merged arrow lists every underlying transition in its tooltip.
+- Exit arrows have no `true`/`false` label, because an inner decision's branch name would mislead. They carry the `exits` label when there is one, and no label otherwise. Labels are never invented.
+- A subprocess's internal cycles are allowed; repeated visits show every step number.
+
 ## Scenario reference
 
 ```jsonc
@@ -380,6 +432,13 @@ Error codes:
 - The diagram is read-only. Nodes cannot be dragged and definitions cannot be edited in the browser.
 - Temporary edits live only in the browser tab. Reloading the page restores the selected scenario.
 - No sequence diagrams or current-versus-proposed comparison yet.
+
+### Presenter mode and subprocesses (Phase 3, milestone 2)
+
+- Subprocesses cannot be nested or overlap, and each belongs to one component.
+- View preferences (mode aside) are not in the URL; a reload restores the mode, system and scenario.
+- In swimlanes, an edge between nodes of different components is drawn as a simple step route, which may cross other nodes. In the example systems every node belongs to the orchestrating component, so this does not occur. Tracked in [BACKLOG.md](BACKLOG.md).
+- An expanded subprocess's steps are not forced together in the layout (the expanded layout is the original one). When they are interleaved with other steps, only a header tag marks the subprocess.
 
 ## License
 

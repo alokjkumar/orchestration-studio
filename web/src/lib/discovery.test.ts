@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { discoverSystems, parseJson } from "./discovery";
-import { referenceRaw, referenceText } from "./test-fixtures";
+import { referencePresentation, referenceRaw, referenceText } from "./test-fixtures";
 
 const scenarios = JSON.stringify({
   scenarios: [{ name: "happy", input: { amount: 100 }, expect: { outcome: { result: "accepted" } } }],
@@ -77,5 +77,47 @@ describe("parseJson", () => {
     const result = parseJson('{\n "a": 1,\n}');
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toMatch(/line 3/);
+  });
+});
+
+describe("discoverSystems: presentation.json", () => {
+  const base = { "ref/system.json": referenceText(), "ref/scenarios.json": scenarios };
+  const presentation = JSON.stringify(referencePresentation());
+
+  it("validates subprocesses against the definition", () => {
+    const [entry] = discoverSystems({ ...base, "ref/presentation.json": presentation });
+    expect(entry!.subprocesses.map((s) => s.id)).toEqual(["validate", "funds", "compliance", "settle"]);
+    expect(entry!.presentationProblems).toEqual([]);
+  });
+
+  it("is optional", () => {
+    const [entry] = discoverSystems(base);
+    expect(entry!.subprocesses).toEqual([]);
+    expect(entry!.presentationProblems).toEqual([]);
+  });
+
+  it("is excluded from the revision, so grouping edits never touch the session", () => {
+    const [plain] = discoverSystems(base);
+    const [grouped] = discoverSystems({ ...base, "ref/presentation.json": presentation });
+    expect(grouped!.revision).toBe(plain!.revision);
+    expect(grouped!.system).toEqual(plain!.system);
+  });
+
+  it("reports malformed JSON without blocking the system or its scenarios", () => {
+    const [entry] = discoverSystems({ ...base, "ref/presentation.json": "{ oops" });
+    expect(entry!.system).not.toBeNull();
+    expect(entry!.scenarios).toHaveLength(1);
+    expect(entry!.presentationProblems[0]).toMatchObject({ file: "presentation.json", path: "(file)" });
+    expect(entry!.subprocesses).toEqual([]);
+  });
+
+  it("reports an invalid group with its location and keeps the valid ones", () => {
+    const raw = referencePresentation();
+    raw.subprocesses[1].nodes.push("ghost");
+    const [entry] = discoverSystems({ ...base, "ref/presentation.json": JSON.stringify(raw) });
+    expect(entry!.subprocesses.map((s) => s.id)).toEqual(["validate", "compliance", "settle"]);
+    expect(entry!.presentationProblems).toEqual([
+      { file: "presentation.json", path: "subprocesses[1] (funds).nodes[4]", message: 'unknown node "ghost" (not in system.json)' },
+    ]);
   });
 });

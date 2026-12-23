@@ -6,10 +6,11 @@
  */
 import { validateScenarioFile, validateSystem } from "../../../engine/schema";
 import type { ScenarioDefinition, SystemDefinition, ValidationWarning } from "../../../engine/types";
+import { validatePresentation, type Subprocess } from "./presentation";
 import type { RawFiles } from "./store";
 
 export interface Problem {
-  file: "system.json" | "scenarios.json";
+  file: "system.json" | "scenarios.json" | "presentation.json";
   path: string;
   message: string;
 }
@@ -19,7 +20,11 @@ export interface SystemEntry {
   dir: string;
   /** Display name: the definition's name when it parses, else the directory. */
   name: string;
-  /** Changes whenever either file's content changes. */
+  /**
+   * Changes whenever system.json or scenarios.json changes. presentation.json is
+   * deliberately excluded: a grouping edit re-draws the diagram but never touches the
+   * simulation session.
+   */
   revision: string;
   /** The parsed system.json, when it is valid JSON (it may still fail validation). */
   definition: unknown;
@@ -31,23 +36,29 @@ export interface SystemEntry {
   scenarios: ScenarioDefinition[];
   /** Problems in scenarios.json; the system can still be shown and run with defaults. */
   scenarioProblems: Problem[];
+  /** The parsed presentation.json (undefined when absent or not valid JSON). */
+  presentationRaw: unknown;
+  /** Valid subprocesses (validated against `system`; empty while it is invalid). */
+  subprocesses: Subprocess[];
+  /** Problems in presentation.json; they never block simulation. */
+  presentationProblems: Problem[];
 }
 
 export function discoverSystems(files: RawFiles): SystemEntry[] {
-  const dirs = new Map<string, { system?: string; scenarios?: string }>();
+  const dirs = new Map<string, { system?: string; scenarios?: string; presentation?: string }>();
   for (const [key, text] of Object.entries(files)) {
-    const match = /^([^/]+)\/(system|scenarios)\.json$/.exec(key);
+    const match = /^([^/]+)\/(system|scenarios|presentation)\.json$/.exec(key);
     if (!match) continue;
-    const [, dir, kind] = match as unknown as [string, string, "system" | "scenarios"];
+    const [, dir, kind] = match as unknown as [string, string, "system" | "scenarios" | "presentation"];
     dirs.set(dir, { ...dirs.get(dir), [kind]: text });
   }
   return [...dirs.entries()]
     .filter(([, f]) => f.system !== undefined)
-    .map(([dir, f]) => buildEntry(dir, f.system!, f.scenarios))
+    .map(([dir, f]) => buildEntry(dir, f.system!, f.scenarios, f.presentation))
     .sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
-function buildEntry(dir: string, systemText: string, scenariosText: string | undefined): SystemEntry {
+function buildEntry(dir: string, systemText: string, scenariosText: string | undefined, presentationText?: string): SystemEntry {
   const entry: SystemEntry = {
     dir,
     name: dir,
@@ -58,7 +69,16 @@ function buildEntry(dir: string, systemText: string, scenariosText: string | und
     systemProblems: [],
     scenarios: [],
     scenarioProblems: [],
+    presentationRaw: undefined,
+    subprocesses: [],
+    presentationProblems: [],
   };
+
+  if (presentationText !== undefined) {
+    const parsed = parseJson(presentationText);
+    if (parsed.ok) entry.presentationRaw = parsed.value;
+    else entry.presentationProblems.push({ file: "presentation.json", path: "(file)", message: parsed.message });
+  }
 
   const parsedSystem = parseJson(systemText);
   if (!parsedSystem.ok) {
@@ -76,6 +96,11 @@ function buildEntry(dir: string, systemText: string, scenariosText: string | und
   }
   entry.system = validation.system;
   entry.warnings = validation.warnings;
+  if (entry.presentationRaw !== undefined) {
+    const presentation = validatePresentation(validation.system, entry.presentationRaw);
+    entry.subprocesses = presentation.subprocesses;
+    entry.presentationProblems.push(...presentation.problems.map((p) => ({ file: "presentation.json" as const, path: p.path, message: p.message })));
+  }
 
   if (scenariosText === undefined) {
     entry.scenarioProblems.push({ file: "scenarios.json", path: "(file)", message: "No scenarios.json in this directory." });

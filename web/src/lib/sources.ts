@@ -1,5 +1,5 @@
 /**
- * The only Vite-specific code: loads every systems/<dir>/{system,scenarios}.json as
+ * The only Vite-specific code: loads every systems/<dir>/{system,scenarios,presentation}.json as
  * RAW TEXT (so a half-written or malformed file never breaks the module graph) and
  * republishes them whenever Vite hot-updates this module.
  *
@@ -8,7 +8,7 @@
  */
 import { rawFilesStore, type RawFiles } from "./store";
 
-const modules = import.meta.glob("../../../systems/*/{system,scenarios}.json", {
+const modules = import.meta.glob("../../../systems/*/{system,scenarios,presentation}.json", {
   query: "?raw",
   import: "default",
   eager: true,
@@ -18,7 +18,7 @@ const modules = import.meta.glob("../../../systems/*/{system,scenarios}.json", {
 function normalise(raw: Record<string, string>): RawFiles {
   const out: RawFiles = {};
   for (const [path, text] of Object.entries(raw)) {
-    const match = /systems\/([^/]+)\/(system|scenarios)\.json$/.exec(path);
+    const match = /systems\/([^/]+)\/(system|scenarios|presentation)\.json$/.exec(path);
     if (match) out[`${match[1]}/${match[2]}.json`] = text;
   }
   return out;

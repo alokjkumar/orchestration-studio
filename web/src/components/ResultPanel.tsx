@@ -2,7 +2,8 @@ import type { ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry
 import type { Problem } from "../lib/discovery";
 import type { DraftProblem } from "../lib/runConfig";
 import { NODE_TYPE_META, componentColor, formatValue } from "../lib/format";
-import { describeCondition, describeValue, operatorSymbol } from "../lib/graph";
+import { BRANCH_LABELS, describeCondition, describeValue, nodeBranches, operatorSymbol } from "../lib/graph";
+import type { Subprocess } from "../lib/presentation";
 
 export type RunState =
   | { kind: "result"; result: SimulationResult; expectation: { checked: boolean; failures: string[] } | null }
@@ -353,6 +354,107 @@ export function StateView({ system, result }: { system: SystemDefinition; result
           </ol>
         </>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Subprocess inspector
+// ---------------------------------------------------------------------------
+
+export function SubprocessInspector({
+  subprocess,
+  system,
+  result,
+  collapsed,
+  onSelectMember,
+  onToggle,
+}: {
+  subprocess: Subprocess;
+  system: SystemDefinition;
+  result: SimulationResult | null;
+  collapsed: boolean;
+  onSelectMember: (id: string) => void;
+  onToggle: (id: string) => void;
+}) {
+  const nodes = new Map(system.nodes.map((n) => [n.id, n]));
+  const component = system.components.findIndex((c) => c.id === subprocess.component);
+  const steps = (id: string) => result?.trace.filter((e) => e.nodeId === id).map((e) => e.step) ?? [];
+  const members = new Set(subprocess.nodes);
+  // Exits: every transition from a member to a non-member, grouped by target.
+  const exits = new Map<string, Array<{ from: string; branch: string | null; taken: boolean }>>();
+  for (const id of subprocess.nodes) {
+    for (const { via, to } of nodeBranches(nodes.get(id)!)) {
+      if (members.has(to)) continue;
+      const taken = !!result?.trace.some((e) => e.nodeId === id && e.transition?.via === via && e.transition.to === to);
+      exits.set(to, [...(exits.get(to) ?? []), { from: id, branch: BRANCH_LABELS[via], taken }]);
+    }
+  }
+  const isErrorHere = result?.status === "error" && !!result.error.nodeId && members.has(result.error.nodeId);
+
+  return (
+    <div className="inspector">
+      <div className="inspector__type">Subprocess · presentation only</div>
+      <h3>{subprocess.label}</h3>
+      <code className="muted">{subprocess.id}</code>
+      {subprocess.description && <p>{subprocess.description}</p>}
+      <button className="button button--small" onClick={() => onToggle(subprocess.id)}>
+        {collapsed ? "Expand in diagram" : "Collapse in diagram"}
+      </button>
+      <dl className="kv">
+        {component >= 0 && (
+          <Row k="Owned by">
+            <span className="chip" style={{ ["--chip" as string]: componentColor(component) }}>
+              {system.components[component]!.label}
+            </span>
+          </Row>
+        )}
+        <Row k="Entry">{nodes.get(subprocess.entry)?.label ?? subprocess.entry}</Row>
+      </dl>
+      {isErrorHere && result?.status === "error" && (
+        <div className="result-card result-card--error">
+          <strong>{result.error.code}</strong> {result.error.message}
+        </div>
+      )}
+      <h4>Steps inside ({subprocess.nodes.length})</h4>
+      <ol className="members">
+        {subprocess.nodes.map((id) => {
+          const s = steps(id);
+          return (
+            <li key={id}>
+              <button className={`trace__row ${s.length ? "" : "members__row--idle"}`} onClick={() => onSelectMember(id)}>
+                <span className="trace__step">{s.length ? s.join(", ") : "–"}</span>
+                <span className="trace__body">
+                  <span className="trace__title">
+                    <span className="trace__type">{NODE_TYPE_META[nodes.get(id)!.type].label}</span> {nodes.get(id)!.label}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <h4>Exits</h4>
+      <ul className="exits">
+        {[...exits.entries()].map(([to, via]) => {
+          const label = subprocess.exits.find((x) => x.to === to)?.label;
+          return (
+            <li key={to} className={via.some((v) => v.taken) ? "exits__taken" : ""}>
+              → <strong>{nodes.get(to)?.label ?? to}</strong>
+              {label && <span className="exits__label"> “{label}”</span>}
+              <div className="muted">
+                {via.map((v, i) => (
+                  <div key={i}>
+                    {v.taken ? "✓ taken: " : "from "}
+                    {nodes.get(v.from)?.label}
+                    {v.branch ? ` (${v.branch})` : ""}
+                  </div>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
