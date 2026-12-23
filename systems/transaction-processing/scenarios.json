@@ -7,7 +7,7 @@
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
         "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
-        "visited": ["get-balance", "score-fraud-risk", "check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
+        "visited": ["get-account-status", "check-account-open", "get-balance", "score-fraud-risk", "check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"]
       }
     },
     {
@@ -17,7 +17,7 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
         "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["check-currency", "get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
       }
     },
     {
@@ -27,7 +27,7 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
         "state": { "status": "rejected", "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["check-currency", "get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
       }
     },
     {
@@ -37,7 +37,127 @@
       "expect": {
         "outcome": { "result": "rejected", "reason": "unsupported_currency" },
         "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
+        "notVisited": ["get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"]
+      }
+    },
+    {
+      "name": "account-closed",
+      "description": "The account is CLOSED, so the transaction is rejected before the balance is checked.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "CLOSED" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_invalid_status" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"]
+      }
+    },
+    {
+      "name": "account-in-closure",
+      "description": "The account is IN_CLOSURE, so the transaction is rejected before the balance is checked.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "IN_CLOSURE" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_invalid_status" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"]
+      }
+    },
+    {
+      "name": "account-seized",
+      "description": "The account is SEIZED, so the transaction is rejected before the balance is checked.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "SEIZED" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_invalid_status" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"]
+      }
+    },
+    {
+      "name": "account-status-unrecognised",
+      "description": "An unrecognised status (FROZEN) is treated as unknown and rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "FROZEN" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-status-lowercase",
+      "description": "Statuses are case-sensitive: \"open\" is not OPEN, so it is treated as unknown and rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "open" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-status-missing",
+      "description": "The account service response has no status, so it is treated as unknown and rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": {} },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-status-null",
+      "description": "A null account status is treated as unknown and rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": null } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-status-not-text",
+      "description": "A non-text account status is treated as unknown and rejected (a business outcome, not a simulation error).",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": 1 } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-service-unavailable",
+      "description": "The account service is unavailable, so the status is unknown and the transaction is rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "unavailable" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
+      }
+    },
+    {
+      "name": "account-service-timeout",
+      "description": "The account service times out, so the status is unknown and the transaction is rejected.",
+      "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
+      "mocks": { "getAccountStatus": { "status": "timeout" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "account_status_unknown" },
+        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
+        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"]
       }
     },
     {
