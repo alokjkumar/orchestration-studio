@@ -1,13 +1,20 @@
+import { isNodeVisit } from "../../../engine/simulator";
 import type { ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry } from "../../../engine/types";
 import type { Problem } from "../lib/discovery";
 import type { DraftProblem } from "../lib/runConfig";
 import { describeResponseSource, operationCallCounts } from "../lib/execution";
-import { NODE_TYPE_META, componentColor, formatValue } from "../lib/format";
+import { NODE_TYPE_META, componentColor, formatValue, traceEntryMeta } from "../lib/format";
 import { BRANCH_LABELS, describeCondition, describeValue, nodeBranches, operatorSymbol } from "../lib/graph";
 import type { Subprocess } from "../lib/presentation";
 
 export type RunState =
-  | { kind: "result"; result: SimulationResult; expectation: { checked: boolean; failures: string[] } | null }
+  | {
+      kind: "result";
+      result: SimulationResult;
+      expectation: { checked: boolean; failures: string[] } | null;
+      /** Number of injected events when this is a resumed run (not the scenario's own run). */
+      continued?: number;
+    }
   | { kind: "blocked"; problems: DraftProblem[] }
   | { kind: "invalid-definition"; problems: Problem[] }
   | { kind: "none" };
@@ -36,9 +43,18 @@ export function OutcomeCard({ run, scenario }: { run: RunState; scenario: Scenar
       );
     case "result": {
       const { result, expectation } = run;
+      const tone = result.status === "completed" ? "outcome" : result.status === "suspended" ? "suspended" : "error";
       return (
-        <div className={`result-card ${result.status === "completed" ? "result-card--outcome" : "result-card--error"}`} role="status">
-          {result.status === "completed" ? (
+        <div className={`result-card result-card--${tone}`} role="status">
+          {result.status === "suspended" ? (
+            <>
+              <div className="result-card__kicker">Suspended · waiting for an event</div>
+              <div className="result-card__value">⏸ {result.waiting.event.label}</div>
+              <div className="result-card__meta">
+                at <strong>{result.waiting.label}</strong> · {result.steps} steps so far · send the event below to continue
+              </div>
+            </>
+          ) : result.status === "completed" ? (
             <>
               <div className="result-card__kicker">Business outcome</div>
               <div className="result-card__value">{result.outcome.result}</div>
@@ -70,7 +86,9 @@ export function OutcomeCard({ run, scenario }: { run: RunState; scenario: Scenar
           {scenario && expectation && (
             <div className={`expectation ${!expectation.checked ? "expectation--na" : expectation.failures.length ? "expectation--fail" : "expectation--pass"}`}>
               {!expectation.checked
-                ? `Scenario expectations apply to the unmodified scenario "${scenario.name}".`
+                ? run.continued
+                  ? `Scenario expectations don't apply to a run continued with injected events.`
+                  : `Scenario expectations apply to the unmodified scenario "${scenario.name}".`
                 : expectation.failures.length === 0
                   ? `✓ Meets scenario "${scenario.name}" expectations`
                   : `✗ Does not meet scenario "${scenario.name}" expectations:`}
@@ -121,21 +139,33 @@ export function TraceList({
   return (
     <ol className="trace">
       {result.trace.map((entry) => (
-        <li key={entry.step}>
+        <li key={entry.step} className={entry.nodeType === "resume" ? "trace__lifecycle" : undefined}>
           <button
             className={`trace__row trace__row--${entry.nodeType} ${entry.nodeId === selectedNodeId ? "is-selected" : ""}`}
             onClick={() => onSelect(entry.nodeId)}
+            title={entry.nodeType === "resume" ? "Lifecycle step: the suspended run received its event. Not a second execution of the wait step." : undefined}
           >
             <span className="trace__step">{entry.step}</span>
             <span className="trace__body">
               <span className="trace__title">
-                <span className="trace__type">{NODE_TYPE_META[entry.nodeType].label}</span> {entry.label}
+                <span className="trace__type">{traceEntryMeta(entry.nodeType).label}</span> {entry.label}
               </span>
               <TraceDetail entry={entry} system={system} operationCalls={operationCalls} />
             </span>
           </button>
         </li>
       ))}
+      {result.status === "suspended" && (
+        <li>
+          <div className="trace__row trace__row--waiting">
+            <span className="trace__step">⏸</span>
+            <span className="trace__body">
+              <span className="trace__title">Waiting for “{result.waiting.event.label}”</span>
+              <span className="trace__detail">The run is suspended at {result.waiting.label}. Nothing after this has run yet.</span>
+            </span>
+          </div>
+        </li>
+      )}
       {result.status === "error" && (
         <li>
           <div className="trace__row trace__row--error">
@@ -201,6 +231,16 @@ export function TraceDetail({
           ))}
         </span>
       )}
+      {entry.nodeType === "wait" && (
+        <span className="trace__detail">
+          ⏸ suspended · waiting for <strong>{entry.event.label}</strong>
+        </span>
+      )}
+      {entry.nodeType === "resume" && (
+        <span className="trace__detail">
+          ▶ received <strong>{entry.event.label}</strong> (suspended at step {entry.suspendedAtStep}) <code>{JSON.stringify(entry.payload)}</code>
+        </span>
+      )}
       {entry.nodeType === "action" && (
         <span className="trace__detail mono">
           {entry.assignTo} = {entry.action}({entry.args.map(formatOperand).join(", ")}) = <strong>{entry.result}</strong>
@@ -255,7 +295,11 @@ export function NodeInspector({
 }) {
   const node = system.nodes.find((n) => n.id === nodeId);
   if (!node) return <p className="muted">Select a node in the graph or the trace to inspect it.</p>;
-  const entries = result?.trace.filter((e) => e.nodeId === node.id) ?? [];
+  // Visits only: a wait node's resumption is shown with the visit it ends, not as a second run.
+  const allEntries = result?.trace.filter((e) => e.nodeId === node.id) ?? [];
+  const entries = allEntries.filter(isNodeVisit);
+  const resumeOf = (step: number) => allEntries.find((e) => e.nodeType === "resume" && e.suspendedAtStep === step);
+  const awaited = node.type === "wait" ? system.events.find((e) => e.id === node.event) : undefined;
   const operationCalls = result ? operationCallCounts(result) : new Map<string, number>();
   const component = system.components.findIndex((c) => c.id === node.component);
   const isErrorNode = result?.status === "error" && result.error.nodeId === node.id;
@@ -308,6 +352,16 @@ export function NodeInspector({
               <code>{describeValue(v)}</code>
             </Row>
           ))}
+        {node.type === "wait" && (
+          <>
+            <Row k="Waits for">{awaited?.label ?? node.event}</Row>
+            {Object.entries(awaited?.payload ?? {}).map(([key, field]) => (
+              <Row key={key} k={`Payload ${key}`}>
+                {field.label} <span className="muted">({field.type})</span>
+              </Row>
+            ))}
+          </>
+        )}
         {node.type === "outcome" && (
           <>
             <Row k="Result">{node.result}</Row>
@@ -339,6 +393,23 @@ export function NodeInspector({
             )}
           </div>
           <TraceDetail entry={entry} system={system} operationCalls={operationCalls} inlineRequest={false} />
+          {entry.nodeType === "wait" &&
+            (() => {
+              const resumed = resumeOf(entry.step);
+              if (resumed?.nodeType !== "resume") {
+                return result?.status === "suspended" && result.waiting.nodeId === node.id && result.steps === entry.step ? (
+                  <div className="inspector__label">Waiting now</div>
+                ) : null;
+              }
+              return (
+                <>
+                  <div className="inspector__label">
+                    Resumed at step {resumed.step} · {resumed.event.label}
+                  </div>
+                  <pre className="code-block">{JSON.stringify(resumed.payload, null, 2)}</pre>
+                </>
+              );
+            })()}
           {entry.nodeType === "service" && (
             <>
               {entry.request && (
@@ -446,7 +517,7 @@ export function SubprocessInspector({
 }) {
   const nodes = new Map(system.nodes.map((n) => [n.id, n]));
   const component = system.components.findIndex((c) => c.id === subprocess.component);
-  const steps = (id: string) => result?.trace.filter((e) => e.nodeId === id).map((e) => e.step) ?? [];
+  const steps = (id: string) => result?.trace.filter((e) => e.nodeId === id && isNodeVisit(e)).map((e) => e.step) ?? [];
   const members = new Set(subprocess.nodes);
   // Exits: every transition from a member to a non-member, grouped by target.
   const exits = new Map<string, Array<{ from: string; branch: string | null; taken: boolean }>>();
@@ -481,6 +552,11 @@ export function SubprocessInspector({
       {isErrorHere && result?.status === "error" && (
         <div className="result-card result-card--error">
           <strong>{result.error.code}</strong> {result.error.message}
+        </div>
+      )}
+      {result?.status === "suspended" && members.has(result.waiting.nodeId) && (
+        <div className="result-card result-card--suspended">
+          ⏸ Waiting inside, at <strong>{result.waiting.label}</strong>, for <strong>{result.waiting.event.label}</strong>
         </div>
       )}
       <h4>Steps inside ({subprocess.nodes.length})</h4>

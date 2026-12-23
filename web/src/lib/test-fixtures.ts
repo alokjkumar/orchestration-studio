@@ -51,6 +51,16 @@ export function serviceInteractionsPresentation(): any {
   };
 }
 
+const ASYNC_FLOW_PATH = new URL("../../../tests/fixtures/async-flow.json", import.meta.url);
+
+/**
+ * The frozen async-flow fixture: a submission that suspends for an approval event (which
+ * can ask for a resubmission, so the same event is awaited again) and then for a second signal.
+ */
+export function asyncFlowRaw(): any {
+  return JSON.parse(readFileSync(ASYNC_FLOW_PATH, "utf8"));
+}
+
 export function validated(raw: unknown): SystemDefinition {
   const v = validateSystem(raw);
   if (!v.ok) throw new Error(JSON.stringify(v.errors));

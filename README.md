@@ -60,6 +60,14 @@ import { simulate, checkExpectations } from "./engine/simulator";
 const result = simulate(systemJson, { input: { amount: 2500 }, mocks: { getBalance: { availableBalance: 1000 } } });
 if (result.status === "completed") console.log(result.outcome.result, result.outcome.reason);
 const failures = checkExpectations(result, scenario.expect); // [] when every expectation is met
+
+// A run that reaches a wait node with no event to deliver is suspended. resume() continues it:
+// pure, and the same checkpoint can be resumed any number of times (e.g. to explore alternatives).
+if (result.status === "suspended") {
+  const next = resume(systemJson, result.checkpoint, { event: "emailVerified", payload: { outcome: "verified" } });
+  if (next.accepted) console.log(next.result.status); // "completed", "error" or "suspended" again
+  else console.log(next.rejection.code);            // e.g. UNEXPECTED_EVENT: nothing advanced
+}
 ```
 
 ## Workflow interface
@@ -145,6 +153,7 @@ Snippets in the reference sections are illustrative excerpts written in the styl
   "operations": [ /* Operation */ ],
   "input":        { /* name → InputField */ },
   "initialState": { /* key → string | number | boolean | null */ },
+  "events": [ /* Event (optional): external events that wait nodes can receive */ ],
   "nodes": [ /* Node */ ]
 }
 ```
@@ -203,6 +212,7 @@ Anywhere a value is expected, use one of these forms:
 | `{ "ref": "input.amount" }` | A declared input field. |
 | `{ "ref": "state.availableBalance" }` | A state key. |
 | `{ "ref": "responses.getBalance.availableBalance" }` | A field in the latest response of an operation already called in this run. |
+| `{ "ref": "events.emailVerified.outcome" }` | A payload field of the latest event of that id received in this run. Before it is received: `INVALID_REFERENCE`. The event and field must be declared. |
 
 Reference path segments must be identifiers. `__proto__`, `prototype` and `constructor` are rejected, and lookups only follow an object's own properties.
 
@@ -281,6 +291,13 @@ A result outside the safe-integer range fails with `UNSAFE_ARITHMETIC`.
   "set": { "reservedAmount": { "ref": "input.amount" }, "status": { "value": "accepted" } }, "next": "accepted" }
 ```
 
+**wait**: suspends the run until the named event arrives (see "Asynchronous execution").
+
+```json
+{ "id": "await-email-verification", "type": "wait", "label": "Wait for email verification",
+  "event": "emailVerified", "next": "check-verification-outcome" }
+```
+
 **outcome**: terminates execution. `result` is any string you choose (for example `accepted`, `rejected` or `pending_review`), and the engine never interprets it. `reason` is optional.
 
 ```json
@@ -325,6 +342,36 @@ The retry can go back to the same service node, or through a separate node that 
 To show that the policy is bounded, give a sequence **longer** than the limit and assert the business outcome plus the counter in `expect.state` (e.g. `"attempts": 3`). The run should end in your failure outcome, not in `MOCK_SEQUENCE_EXHAUSTED`.
 
 `maxSteps` remains a backstop against unbounded loops.
+
+### Asynchronous execution: events and wait nodes
+
+A workflow can pause until an external event arrives, and then continue. There is no clock, queue or background processing: a run **suspends** at a `wait` node, and a caller **resumes** it by delivering an event.
+
+**Events** are declared at the top level. The payload is a flat map of typed primitive fields (the same shape as input fields):
+
+```json
+"events": [
+  { "id": "emailVerified", "label": "Email verification result",
+    "payload": {
+      "outcome":    { "type": "string", "label": "Verification outcome", "default": "verified" },
+      "verifiedAt": { "type": "string", "label": "Verified at" } } }
+]
+```
+
+Every declared payload field is **required** when the event is delivered. `default` only pre-fills forms in the interface; the engine never fills in a missing field. Model alternative results ("verified", "expired") as a payload field followed by ordinary decisions on `events.<id>.<field>`; copy a payload value into state with a `stateUpdate` when later steps need it.
+
+**Lifecycle.** `simulate()` runs from the trigger until an outcome, an error, or a wait node:
+- At a wait node with no event left to deliver, the result has `status: "suspended"`, a `waiting` description and a `checkpoint`.
+- `resume(definition, checkpoint, event)` delivers `{ "event": "<id>", "payload": { ... } }`. It **does not re-execute** anything: state, the latest responses and event payloads, per-operation call counters (a mock sequence continues at its next entry), the trace, the step count and the step limit all carry over from the checkpoint. The returned trace is the full history.
+- `resume()` is pure. The checkpoint is plain JSON and is never modified, so the same checkpoint can be resumed with different events to explore alternative outcomes.
+
+**An event is accepted only if** it is well-formed, declared, the one the waiting node expects, and its payload has exactly the declared fields with the declared types (no coercion). Otherwise it is **rejected** and nothing advances: `UNEXPECTED_EVENT` (a different event) or `INVALID_EVENT` (unknown, malformed, or a bad payload, with an issue per field). A previous event never satisfies a later wait: reaching a wait node always suspends, even when that event was received before.
+
+**Checkpoints are checked, never repaired.** `resume()` rejects a checkpoint with `INVALID_CHECKPOINT` when it is malformed, belongs to another system, or is internally inconsistent: the waiting node must be a wait node, the trace must be a connected path from the trigger that ends at that suspension, step numbers and counts must agree and fit the step limit, recorded state changes must replay to the stored state, and the call counters, latest responses and event payloads must match the trace. A checkpoint taken against a different definition is `STALE_CHECKPOINT`: a suspended run is never resumed against a modified definition (key order and formatting do not count as changes).
+
+**Trace entries and steps.** Reaching a wait node is that node's **visit** (`nodeType: "wait"`, `transition: null`). Receiving the event is a separate **lifecycle** entry (`nodeType: "resume"`, `lifecycle: true`) with the same `nodeId`, the event and payload, and the outgoing transition. Both consume one step of `maxSteps`, but the resume entry is not a second execution of the wait node: per-node execution counts use `isNodeVisit(entry)`, which is false for lifecycle entries. A step limit can be reached on either side of the boundary: a wait that would exceed it stops the run before suspending, and resuming a run suspended on its last allowed step gives `STEP_LIMIT_EXCEEDED` at the wait node.
+
+**Scenarios** list `events` in order. `simulate()` delivers the next one each time the run suspends, through the same path as `resume()`. With no events left at a wait, the result is suspended; a rejected scenario event ends the run with its code at the wait node; and events left over when the run reaches an outcome give `UNEXPECTED_EVENT`. Assert a suspension with `"expect": { "suspended": { "node": "<wait node id>" } }`.
 
 ### Comparison operators
 
@@ -410,8 +457,10 @@ The interface validates the file against the definition. A subprocess that break
       "input": { "amount": 50000, "currency": "EUR" },            // missing fields use defaults
       "mocks": { "getBalance": { "availableBalance": 1000 } },     // keyed by operation id; replaces the default response
       // or a sequence, one response per call:  "reserveFunds": [{ "status": "timeout" }, { "status": "reserved" }]
+      "events": [ { "event": "emailVerified", "payload": { "outcome": "verified" } } ],  // optional, delivered in order at each wait
       "expect": {
         "outcome": { "result": "rejected", "reason": "insufficient_funds" },  // or: "error": { "code": "INVALID_INPUT" }
+                                                                   // or: "suspended": { "node": "await-email-verification" }
         "state": { "reservedAmount": 0 },                          // subset of final state
         "visited": ["check-funds"],
         "notVisited": ["screen-compliance", "reserve-funds"]
@@ -442,6 +491,8 @@ A mock is either one response object, returned on **every** call, or a **non-emp
 `validateScenarioFile(system, json)` checks:
 - that expectations only reference existing nodes and state keys;
 - that mocks only target declared operations, and that every sequence is a non-empty array of objects (e.g. `mocks.createAccount[1]` must be an object);
+- that scenario events are declared, and that `expect.suspended.node` is a wait node (payload contents are checked when the event is delivered, so a scenario can expect `INVALID_EVENT`);
+- that `expect` has exactly one of `outcome`, `error` and `suspended`;
 - that outcome results are ones some outcome node can produce;
 - that error codes are known.
 
@@ -451,11 +502,13 @@ A mock is either one response object, returned on **every** call, or a **non-emp
 
 ```jsonc
 {
-  "status": "completed",                 // or "error"
+  "status": "completed",                 // or "error", or "suspended"
   "systemId": "transaction-processing",
   "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },  // after defaults
   "outcome": { "nodeId": "accepted", "label": "Transaction accepted", "result": "accepted", "reason": null },
   // when status is "error":  "error": { "code", "message", "nodeId"?, "issues"? }
+  // when status is "suspended": "waiting": { "nodeId", "label", "event": { "id", "label" } }, "checkpoint": { ... }
+  //   (finalState is then the state at the suspension)
   "trace": [ /* TraceEntry, in execution order */ ],
   "stateChanges": [ { "step": 5, "nodeId": "record-balance", "key": "availableBalance", "before": 0, "after": 10000 } ],
   "finalState": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null },
@@ -464,13 +517,15 @@ A mock is either one response object, returned on **every** call, or a **non-emp
 }
 ```
 
-Every trace entry has `step`, `nodeId`, `nodeType`, `label`, `component` (`{ id, label }` or `null`), `stateChanges` and `transition` (`{ via: "next" | "onTrue" | "onFalse", to }`, or `null` for outcomes). Entries for some node types carry extra fields:
+Every trace entry has `step`, `nodeId`, `nodeType`, `label`, `component` (`{ id, label }` or `null`), `stateChanges` and `transition` (`{ via: "next" | "onTrue" | "onFalse", to }`, or `null` for outcomes and suspensions). Entries for some node types carry extra fields:
 
 | nodeType | Extra fields |
 |---|---|
 | `service` | `target`, `operation`, `response` and `responseSource`. `responseSource` is `default` for the operation's own response, `scenario` for a fixed scenario mock and `sequence` for an entry of a mock sequence. Also `invocation`: the operation's call number in this run (1-based), counted across every node that calls it. A sequence response adds `sequenceLength`. A node with a `request` adds `request`: field → `{ ref?, value }`, resolved. |
 | `decision` | `left` and `right` (each `{ ref?, value }`, resolved), `op`, `result`. For `hasType`, `left` also has `type`: the actual type (`number`, `string`, `boolean`, `null`, `missing`, `object` or `array`). `value` is `null` when the type is `missing`, `object` or `array`. |
 | `action` | `action`, `args` (resolved), `result`, `assignTo` |
+| `wait` | `event` (`{ id, label }`). The run suspended here; `transition` is `null`. |
+| `resume` | Lifecycle entry, not a node visit: `lifecycle: true`, `event`, `payload`, `suspendedAtStep`. `nodeId` is the wait node. |
 | `outcome` | `result`, `reason` |
 
 Error codes:
@@ -485,6 +540,12 @@ Error codes:
 | `UNSAFE_ARITHMETIC` | An action result is outside the safe-integer range. |
 | `STEP_LIMIT_EXCEEDED` | No outcome was reached within the step limit. |
 | `MOCK_SEQUENCE_EXHAUSTED` | An operation was called more times than its scenario mock sequence has responses. |
+| `UNEXPECTED_EVENT` | An event other than the awaited one was delivered, or scenario events were left over when the run reached an outcome. |
+| `INVALID_EVENT` | An event was malformed, undeclared, or its payload did not match the declaration. |
+| `INVALID_CHECKPOINT` | `resume()` was given a malformed or inconsistent checkpoint, or one of another system. |
+| `STALE_CHECKPOINT` | `resume()` was given a checkpoint taken against a different definition. |
+
+From `resume()`, the first four of these (plus `INVALID_DEFINITION`) are **rejections**: `{ accepted: false, rejection }`, and the checkpoint stays resumable.
 
 ## Known limitations (Phase 1)
 
@@ -493,7 +554,7 @@ Error codes:
 - A decision evaluates a single condition. There is no `and` / `or`.
 - Only `add` and `subtract` actions are available.
 - The engine doesn't enforce that a state key keeps the same value type across writes.
-- No async processing, parallel branches or real-time behaviour. Retries are modelled in the definition (see "Modelling retries"); the engine has no retry policy of its own.
+- Asynchronous execution is limited to suspending at a wait node for one declared event and resuming with `resume()`. There are no timeouts on waits, no "any of several events", no events buffered before their wait, no correlation between runs, no parallel branches and no real-time behaviour. Suspended runs are not persisted. Retries are modelled in the definition (see "Modelling retries"); the engine has no retry policy of its own.
 - Request payloads are flat (primitives only). An earlier call's response can't be referenced once the operation has been called again: `responses.<op>` holds the latest.
 
 ### Workflow interface (Phase 3, milestone 1)
@@ -503,6 +564,14 @@ Error codes:
 - The diagram is read-only. Nodes cannot be dragged and definitions cannot be edited in the browser.
 - Temporary edits live only in the browser tab. Reloading the page restores the selected scenario.
 - No sequence diagrams or current-versus-proposed comparison yet.
+
+### Asynchronous execution in the interface
+
+- A suspended run shows the waiting node (amber, "waiting") and a card to send the awaited event; Presenter shows the same card on the canvas. Advanced options let you pick any declared event or send raw JSON, to show that the engine rejects it.
+- Sending an event calls `resume()`; the continued run replaces the live run on screen until **Restart simulation** (fresh run, current configuration, injected events discarded). **Reset to scenario** still restores the scenario's configuration.
+- A continued run is discarded, with a notice, when the definition or scenario file changes, or when the run configuration changes. It is kept across presentation-only changes and mode, layout and collapse changes. Injected events are not replayed against a new definition.
+- A double click on **Send** delivers the event once, and an event is only delivered to the exact suspension on screen.
+- A resumption is drawn as "⏸ 3 → ▶ 4" in details; a wait node's step count includes only its visits.
 
 ### Presenter mode and subprocesses (Phase 3, milestone 2)
 

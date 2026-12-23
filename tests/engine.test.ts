@@ -417,7 +417,7 @@ describe("hasType operator", () => {
   }
   const run = (ref: string, type: string, response: object) =>
     simulate(typeCheckSystem(ref, type), { mocks: { lookup: response as Record<string, never> } });
-  const outcomeOf = (result: SimulationResult) => (result.status === "completed" ? result.outcome.result : `error:${result.error.code}`);
+  const outcomeOf = (result: SimulationResult) => (result.status === "completed" ? result.outcome.result : result.status === "error" ? `error:${result.error.code}` : "suspended");
 
   it("matches each primitive type exactly, without coercion", () => {
     const values: Array<[unknown, string]> = [

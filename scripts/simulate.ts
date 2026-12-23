@@ -91,6 +91,8 @@ function printResult(systemName: string, scenario: ScenarioDefinition, result: S
   if (result.status === "completed") {
     const reason = result.outcome.reason ? ` (reason: ${result.outcome.reason})` : "";
     console.log(`Outcome:   ${result.outcome.result.toUpperCase()}${reason} after ${result.steps} steps`);
+  } else if (result.status === "suspended") {
+    console.log(`Suspended: at node "${result.waiting.nodeId}" after ${result.steps} steps, waiting for event "${result.waiting.event.id}" (${result.waiting.event.label})`);
   } else {
     console.log(`Error:     ${result.error.code}${result.error.nodeId ? ` at node "${result.error.nodeId}"` : ""}`);
     console.log(`           ${result.error.message}`);
@@ -126,6 +128,12 @@ function printEntry(entry: TraceEntry): void {
       break;
     case "action":
       detail(`${entry.action}(${entry.args.map(operand).join(", ")}) = ${entry.result} → state.${entry.assignTo}`);
+      break;
+    case "wait":
+      detail(`⏸ suspended, waiting for event ${entry.event.id} (${entry.event.label})`);
+      break;
+    case "resume":
+      detail(`▶ resumed (suspended at step ${entry.suspendedAtStep}) with event ${entry.event.id} ${JSON.stringify(entry.payload)}`);
       break;
     case "outcome":
       detail(`result: ${entry.result}${entry.reason ? `, reason: ${entry.reason}` : ""}`);

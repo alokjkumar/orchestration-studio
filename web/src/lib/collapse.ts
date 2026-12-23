@@ -8,7 +8,7 @@
  * edge ids it stands for. With nothing collapsed, the presented graph is identical
  * to the original.
  */
-import type { ExecutionOverlay } from "./execution";
+import type { ExecutionOverlay, Resumption } from "./execution";
 import { edgeId, type ComponentInfo, type GraphEdge, type GraphNode, type WorkflowGraph } from "./graph";
 import type { Subprocess } from "./presentation";
 
@@ -194,8 +194,15 @@ export function presentOverlay(overlay: ExecutionOverlay, graph: PresentedGraph)
     stepsByNode.set(pid, [...(stepsByNode.get(pid) ?? []), ...steps].sort((a, b) => a - b));
   }
   const executedEdges = new Set(graph.edges.filter((e) => e.underlying.some((u) => overlay.executedEdges.has(u))).map((e) => e.id));
+  const resumptions = new Map<string, Resumption[]>();
+  for (const [id, list] of overlay.resumptions) {
+    const pid = map(id);
+    resumptions.set(pid, [...(resumptions.get(pid) ?? []), ...list].sort((a, b) => a.resumedAt - b.resumedAt));
+  }
   return {
     stepsByNode,
+    waitingNodeId: overlay.waitingNodeId ? map(overlay.waitingNodeId) : null,
+    resumptions,
     executedEdges,
     outcomeNodeId: overlay.outcomeNodeId ? map(overlay.outcomeNodeId) : null,
     errorNodeId: overlay.errorNodeId ? map(overlay.errorNodeId) : null,
@@ -212,6 +219,8 @@ export interface SubprocessRun {
   exitsTaken: Array<{ from: string; via: GraphEdge["via"]; to: string }>;
   /** The engine stopped with an error at this member. */
   errorAt: string | null;
+  /** The run is suspended at this member (a wait node). */
+  waitingAt: string | null;
 }
 
 /** How a subprocess's underlying nodes executed, from the original overlay. */
@@ -224,6 +233,7 @@ export function subprocessRun(members: readonly string[], overlay: ExecutionOver
       .filter((e) => inside.has(e.source) && !inside.has(e.target) && overlay.executedEdges.has(e.id))
       .map((e) => ({ from: e.source, via: e.via, to: e.target })),
     errorAt: overlay.errorNodeId && inside.has(overlay.errorNodeId) ? overlay.errorNodeId : null,
+    waitingAt: overlay.waitingNodeId && inside.has(overlay.waitingNodeId) ? overlay.waitingNodeId : null,
   };
 }
 

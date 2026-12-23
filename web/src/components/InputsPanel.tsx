@@ -54,7 +54,11 @@ export function InputsPanel({ system, config, baseline, advanced, problems, onCh
   );
 }
 
-function InputRow({
+/**
+ * One typed value: a system input, or (payload) an event payload field. Payload fields
+ * have no engine default: an omitted field is absent, and the engine rejects the event.
+ */
+export function InputRow({
   id,
   field,
   draft,
@@ -62,6 +66,7 @@ function InputRow({
   advanced,
   problem,
   onChange,
+  payload = false,
 }: {
   id: string;
   field: InputField;
@@ -70,7 +75,9 @@ function InputRow({
   advanced: boolean;
   problem?: string;
   onChange: (d: InputDraft) => void;
+  payload?: boolean;
 }) {
+  if (payload) field = { ...field, default: undefined };
   const inputId = `input-${id}`;
   const defaultText = field.default !== undefined ? String(field.default) : undefined;
   const placeholder = defaultText !== undefined ? `default: ${defaultText}` : "required";
@@ -95,7 +102,7 @@ function InputRow({
               className={draft.mode === mode ? "is-active" : ""}
               onClick={() => onChange(switchMode(draft, mode, defaultText))}
             >
-              {mode === "value" ? "Value" : mode === "omitted" ? "Omit (use default)" : "Raw JSON"}
+              {mode === "value" ? "Value" : mode === "omitted" ? (payload ? "Omit field" : "Omit (use default)") : "Raw JSON"}
             </button>
           ))}
         </div>
@@ -137,7 +144,9 @@ function InputRow({
         </div>
       )}
       {draft.mode === "omitted" && field.default === undefined && (
-        <div className="field__warn">No value and no default: the engine will report this input as missing.</div>
+        <div className="field__warn">
+          {payload ? "Omitted: the engine will reject the event (missing payload field)." : "No value and no default: the engine will report this input as missing."}
+        </div>
       )}
       {fractional && <div className="field__warn">Not a whole number: the engine will reject it as malformed input.</div>}
       {problem && <div className="field__error">{problem}</div>}

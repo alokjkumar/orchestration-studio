@@ -53,9 +53,16 @@ describe.each(systems)("system: %s", (name) => {
       result.trace.forEach((entry, i) => {
         expect(entry.step).toBe(i + 1);
         const next = result.trace[i + 1];
-        if (next) expect(entry.transition?.to).toBe(next.nodeId);
+        if (!next) return;
+        // A suspension (a wait node's visit) is followed by its resumption at the same node.
+        if (entry.nodeType === "wait") expect([next.nodeType, next.nodeId]).toEqual(["resume", entry.nodeId]);
+        else expect(entry.transition?.to).toBe(next.nodeId);
       });
       const last = result.trace.at(-1);
+      if (result.status === "suspended") {
+        expect(last?.nodeType).toBe("wait");
+        expect(last?.nodeId).toBe(result.waiting.nodeId);
+      }
       if (result.status === "completed") {
         expect(last?.nodeType).toBe("outcome");
         expect(last?.transition).toBeNull();

@@ -36,6 +36,8 @@ export interface GraphNode {
   computation?: string;
   /** State updates and actions: the state keys written. */
   writes?: string[];
+  /** Wait nodes: the event awaited. */
+  awaits?: { id: string; label: string };
   /** Outcome nodes. */
   result?: string;
   reason?: string;
@@ -66,6 +68,7 @@ const BRANCH_NAMES: Record<Exclude<NodeType, "outcome">, Via[]> = {
   service: ["next"],
   action: ["next"],
   stateUpdate: ["next"],
+  wait: ["next"],
   decision: ["onTrue", "onFalse"],
 };
 
@@ -113,6 +116,10 @@ export function buildGraph(system: SystemDefinition, warnings: ValidationWarning
         };
       case "stateUpdate":
         return { ...base, writes: Object.keys(node.set) };
+      case "wait": {
+        const event = system.events.find((e) => e.id === node.event);
+        return { ...base, awaits: { id: node.event, label: event?.label ?? node.event } };
+      }
       case "outcome":
         return { ...base, result: node.result, reason: node.reason ? describeValue(node.reason) : undefined };
       default:

@@ -28,6 +28,7 @@ describe("scenario → drafts → engine scenario", () => {
     expect(roundTrip(scenario({ amount: 2500, currency: "EUR" }))).toEqual({
       input: { amount: 2500, currency: "EUR" },
       mocks: {},
+      events: [],
     });
   });
 

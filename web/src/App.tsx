@@ -1,6 +1,8 @@
 import { useReactFlow } from "@xyflow/react";
 import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { checkExpectations, simulate } from "../../engine/simulator";
+import type { Checkpoint, DeliveredEvent } from "../../engine/types";
+import { ContinuationBar, EventInjector, EventsPanel } from "./components/EventsPanel";
 import { InputsPanel } from "./components/InputsPanel";
 import { MocksPanel } from "./components/MocksPanel";
 import { NodeCard, OutcomeBanner, ScenarioDrawer } from "./components/PresenterChrome";
@@ -12,8 +14,18 @@ import { mapExecution } from "./lib/execution";
 import { buildGraph } from "./lib/graph";
 import { validatePresentation } from "./lib/presentation";
 import type { Notice } from "./lib/reconcile";
-import { isModified, toEngineScenario, type InputDraft, type MockDraft } from "./lib/runConfig";
-import { findScenario, isCurrent, openSession, syncSession, type Session } from "./lib/session";
+import { isModified, toEngineScenario, type EventDraft, type InputDraft, type MockDraft, type RunConfig } from "./lib/runConfig";
+import {
+  continuationDiscarded,
+  findScenario,
+  injectEvent,
+  isCurrent,
+  openSession,
+  restartSimulation,
+  syncSession,
+  withConfig,
+  type Session,
+} from "./lib/session";
 import { rawFilesStore } from "./lib/store";
 import { collapsedSet, currentPrefs, initialViewState, isCollapsed, viewReducer, type Mode } from "./lib/viewState";
 
@@ -90,7 +102,8 @@ export function App() {
     if (window.location.hash !== hash) history.replaceState(null, "", hash);
   }, [session, presenter]);
 
-  const run: RunState = useMemo(() => {
+  // The LIVE run: always computed from the definition and configuration on screen.
+  const liveRun: RunState = useMemo(() => {
     if (!entry) return { kind: "none" };
     if (!entry.system) return { kind: "invalid-definition", problems: entry.systemProblems };
     if (!session || !current) return { kind: "none" };
@@ -104,6 +117,15 @@ export function App() {
       expectation: scenario ? { checked: !modified, failures: modified ? [] : checkExpectations(result, scenario.expect) } : null,
     };
   }, [entry, session, current, scenario]);
+  const liveResult = liveRun.kind === "result" ? liveRun.result : null;
+
+  // A run the user continued by injecting events replaces the live run on screen. It is
+  // only ever shown while the definition is current (the session drops it on any change).
+  const continuation = current ? (session?.continuation ?? null) : null;
+  const run: RunState =
+    continuation && liveRun.kind === "result"
+      ? { kind: "result", result: continuation.result, expectation: liveRun.expectation && { checked: false, failures: [] }, continued: continuation.injected.length }
+      : liveRun;
 
   const result = run.kind === "result" ? run.result : null;
   const overlay = useMemo(() => (result ? mapExecution(result) : null), [result]);
@@ -144,23 +166,36 @@ export function App() {
     setSelectedNodeId(null);
     setNotices([]);
   };
+  /** Every configuration change starts a fresh run: a resumed run is discarded, and the user is told. */
+  const setConfig = (config: RunConfig, cause = "You changed the run configuration") => {
+    if (!session) return;
+    if (session.continuation) announce([continuationDiscarded(session.continuation, cause)]);
+    setSession(withConfig(session, config));
+  };
   const selectScenario = (name: string) => {
     if (!entry) return;
+    setNotices(session?.continuation ? [{ ...continuationDiscarded(session.continuation, "You selected another scenario"), at: new Date().toLocaleTimeString() }] : []);
     setSession(openSession(entry, name));
-    setNotices([]);
   };
-  const reset = () => session && setSession({ ...session, config: session.baseline });
-  const setInput = (key: string, draft: InputDraft) =>
-    session && setSession({ ...session, config: { ...session.config, inputs: { ...session.config.inputs, [key]: draft } } });
+  const reset = () => session && setConfig(session.baseline, "You reset to the scenario");
+  const restart = () => session && setSession(restartSimulation(session));
+  const setInput = (key: string, draft: InputDraft) => session && setConfig({ ...session.config, inputs: { ...session.config.inputs, [key]: draft } });
   const setExtra = (key: string, text: string | null) => {
     if (!session) return;
     const extraInputs = { ...session.config.extraInputs };
     if (text === null) delete extraInputs[key];
     else extraInputs[key] = text;
-    setSession({ ...session, config: { ...session.config, extraInputs } });
+    setConfig({ ...session.config, extraInputs });
   };
-  const setMock = (id: string, draft: MockDraft) =>
-    session && setSession({ ...session, config: { ...session.config, mocks: { ...session.config.mocks, [id]: draft } } });
+  const setMock = (id: string, draft: MockDraft) => session && setConfig({ ...session.config, mocks: { ...session.config.mocks, [id]: draft } });
+  const setEvents = (events: EventDraft[]) => session && setConfig({ ...session.config, events });
+  /** Deliver an event to the suspended run on screen; returns the engine's rejection, if any. */
+  const sendEvent = (from: Checkpoint, event: DeliveredEvent) => {
+    if (!session || !entry || !current) return null;
+    const outcome = injectEvent(session, entry.definition, liveResult, from, event);
+    if (outcome.kind === "accepted") setSession(outcome.session);
+    return outcome.kind === "rejected" ? outcome.rejection : null;
+  };
   const selectNode = (id: string | null) => {
     setSelectedNodeId(id);
     if (id) setTab("node");
@@ -205,8 +240,25 @@ export function App() {
         onExtraChange={setExtra}
       />
       <MocksPanel system={system} config={session.config} baseline={session.baseline} advanced={advanced} problems={problems} onChange={setMock} />
+      <EventsPanel system={system} config={session.config} baseline={session.baseline} advanced={advanced} problems={problems} onChange={setEvents} />
     </fieldset>
   );
+
+  // Sending an event to the suspended run on screen, and restarting after injection.
+  const injector = (compact: boolean) =>
+    system &&
+    result?.status === "suspended" && (
+      <EventInjector
+        key={`${result.waiting.nodeId}:${result.steps}:${continuation?.injected.length ?? 0}`}
+        system={system}
+        waiting={result.waiting}
+        checkpoint={result.checkpoint}
+        advanced={advanced}
+        compact={compact}
+        onSend={sendEvent}
+      />
+    );
+  const continuationBar = (compact: boolean) => continuation && <ContinuationBar continuation={continuation} onRestart={restart} compact={compact} />;
 
   const toolbar = (
     <div className="toolbar" role="toolbar" aria-label="Diagram controls">
@@ -366,7 +418,7 @@ export function App() {
 
   const noticeList = notices.length > 0 && (
     <div className={`notices ${notices.some((n) => n.kind === "discarded") ? "notices--warn" : ""}`} role="status">
-      <div className="notices__title">Definition updated · {notices[0]!.at}</div>
+      <div className="notices__title">{notices.some((n) => n.message.endsWith("was updated on disk.")) ? "Definition updated" : "Simulation updated"} · {notices[0]!.at}</div>
       <ul>
         {notices.map((n, i) => (
           <li key={i} className={`notice notice--${n.kind}`}>
@@ -403,7 +455,7 @@ export function App() {
       <div className="app app--presenter">
         {topbar}
         <div className="presenter-banner-row">
-          <OutcomeBanner run={run} scenario={scenario} modified={modified} onReset={reset} canReset={current} />
+          <OutcomeBanner run={run} scenario={scenario} modified={modified} onReset={reset} canReset={current} extra={continuationBar(true)} />
           {scenario?.description && current && <div className="presenter-scenario">{scenario.description}</div>}
         </div>
         {noticeList}
@@ -414,6 +466,7 @@ export function App() {
           <div className="canvas__body">
             {diagram}
             {emptyGraph}
+            {result?.status === "suspended" && <div className="presenter-inject">{injector(true)}</div>}
             {selectedPresented && <NodeCard node={selectedPresented} onClose={() => setSelectedNodeId(null)} onExpand={toggleSubprocess} />}
             <ScenarioDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
               <label className="toggle drawer__advanced">
@@ -473,6 +526,8 @@ export function App() {
       <aside className="panel panel--right" aria-label="Execution details">
         <div className="panel-section">
           <OutcomeCard run={run} scenario={scenario} />
+          {continuationBar(false)}
+          {injector(false)}
         </div>
         <div className="tabs" role="tablist">
           {(["trace", "node", "state"] as const).map((t) => (
