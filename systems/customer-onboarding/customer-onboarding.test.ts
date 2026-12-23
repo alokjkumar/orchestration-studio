@@ -3,22 +3,16 @@
  * scenario in its scenarios.json. These encode the business rules in its
  * requirements.md, so they are expected to change when those rules do.
  *
- * This file lives in the system's own directory and finds the system by that
- * directory's name, so the directory can be renamed or copied as a unit.
+ * This file lives in the system's own directory and loads the system from that
+ * directory through the package's public API, so the directory can be renamed, or
+ * copied into any workspace, as a unit.
  */
 import { describe, expect, it } from "vitest";
-import { basename } from "node:path";
-import { validateScenarioFile, validateSystem } from "../../engine/schema";
-import { simulate } from "../../engine/simulator";
-import { loadScenarios, loadSystem } from "../../tests/system-helpers";
+import { simulate } from "orchestration-studio";
+import { loadSystemDir } from "orchestration-studio/testing";
 
-const SYSTEM = basename(import.meta.dirname);
-const definition = loadSystem(SYSTEM);
-const validation = validateSystem(definition);
-if (!validation.ok) throw new Error(`${SYSTEM} invalid: ${JSON.stringify(validation.errors, null, 2)}`);
-const scenarioFile = validateScenarioFile(validation.system, loadScenarios(SYSTEM));
-if (!scenarioFile.ok) throw new Error(`${SYSTEM} scenarios invalid: ${JSON.stringify(scenarioFile.errors, null, 2)}`);
-const scenarios = scenarioFile.scenarios;
+// Throws, naming every problem, if system.json or scenarios.json is invalid.
+const { name: SYSTEM, definition, warnings, scenarios } = loadSystemDir(import.meta.dirname);
 
 describe(`${SYSTEM} coverage`, () => {
   it("covers every required workshop scenario", () => {
@@ -37,7 +31,7 @@ describe(`${SYSTEM} coverage`, () => {
   });
 
   it("has no unreachable nodes", () => {
-    expect(validation.ok && validation.warnings).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 });
 

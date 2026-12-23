@@ -13,7 +13,11 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "orchestration-studio": ["./engine/index.ts"],
+      "orchestration-studio/testing": ["./testing/index.ts"]
+    }
   },
-  "include": ["engine", "scripts", "tests", "systems", "web/src/**/*.test.ts", "web/src/lib/test-fixtures.ts"]
+  "include": ["engine", "cli", "testing", "templates", "scripts", "tests", "systems", "vitest.config.ts", "vite.node.config.ts", "web/src/**/*.test.ts", "web/src/lib/test-fixtures.ts"]
 }

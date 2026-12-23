@@ -7,11 +7,13 @@
  * no change to this file. Business invariants for a particular system live in
  * tests/systems/<name>.test.ts.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { validateScenarioFile, validateSystem } from "../engine/schema";
 import { simulate } from "../engine/simulator";
 import { assertExpectations } from "./helpers";
-import { listSystems, loadScenarios, loadSystem } from "./system-helpers";
+import { listSystems, loadScenarios, loadSystem, SYSTEMS_DIR } from "./system-helpers";
 
 const systems = listSystems();
 
@@ -20,6 +22,16 @@ it("finds at least one system under systems/", () => {
 });
 
 describe.each(systems)("system: %s", (name) => {
+  it("has custom tests that import only the package's public API (portable to any workspace)", () => {
+    const testFiles = readdirSync(join(SYSTEMS_DIR, name)).filter((f) => /\.test\.(ts|mts|js|mjs)$/.test(f));
+    for (const file of testFiles) {
+      const source = readFileSync(join(SYSTEMS_DIR, name, file), "utf8");
+      const specifiers = [...source.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]!);
+      const offending = specifiers.filter((s) => !/^(vitest|node:[\w/]+|orchestration-studio(\/testing)?)$/.test(s) && !(s.startsWith("./") && !s.includes("..")));
+      expect(offending, `${file} imports`).toEqual([]);
+    }
+  });
+
   const definition = loadSystem(name);
   const validation = validateSystem(definition);
 

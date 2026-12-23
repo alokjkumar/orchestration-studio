@@ -1787,3 +1787,19 @@ textarea {
 .event-card__empty {
   font-size: 13px;
 }
+
+/* Workspace identity and connection state */
+.brand__workspace {
+  margin-left: 8px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.brand__version {
+  font-size: 11px;
+  font-weight: 400;
+}
+.stale-banner--connection {
+  background: #fde8e8;
+  border-bottom-color: #f2b8b8;
+  color: #9b1c1c;
+}

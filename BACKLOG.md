@@ -20,3 +20,28 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
   - a collapsed subprocess with an exit to another lane.
 - Automated checks in `web/src/lib/swimlanes.test.ts` assert, in both directions, collapsed and expanded, that no cross-lane edge route intersects a node or call stub that is not its source or target.
 - README "Known limitations (Phase 3, milestone 2)" is updated.
+
+## Packaging and workspaces (v1.0)
+
+### Verify Linux and Windows
+
+**Found in:** v1.0 external workspaces.
+
+**Problem.** The package acceptance test (`npm run test:acceptance`) was run on macOS (arm64) with Node 20.20, 22.19 and 24.8. The Linux run (`ACCEPTANCE_DOCKER=1`, Node 20 and 22 containers holding only the tarball) is scripted but was not run, because Docker was not running. Windows was not tested at all. The code avoids POSIX-only behaviour: `O_NOFOLLOW` is used where it exists, the browser is opened with `start` on Windows, and paths are built with `node:path`. Three things are unverified on Windows: symlink and permission behaviour, `fs.watch` recursion and `npx` shims. The acceptance script itself is bash.
+
+**Done when:** the acceptance test passes in Linux containers and on a Windows machine, through a PowerShell port of `acceptance-workspace.sh` or Git Bash.
+
+### Type declarations for NodeNext consumers
+
+**Problem.** `dist/types` uses extensionless relative imports, so editors resolve them only with `moduleResolution: "Bundler"`. The scaffolded `tsconfig.json` sets that, but a workspace using `NodeNext` would see type errors. Runtime is unaffected.
+
+**Done when:** the declarations resolve under both, e.g. with `.js` extensions in engine imports or a bundled `.d.ts`.
+
+### Before publishing to npm
+
+**Done when:**
+- `"private": true` is removed;
+- the README install section is switched to `npx orchestration-studio init`;
+- the package name is checked for availability;
+- the acceptance test is run against a registry install (e.g. a local registry such as Verdaccio) as well as the tarball.
+
