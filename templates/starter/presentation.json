@@ -1,0 +1,14 @@
+{
+  "subprocesses": [
+    {
+      "id": "check-budget",
+      "label": "Check budget",
+      "description": "Ask the Budget Service for the department's remaining budget and compare the claim with it.",
+      "nodes": ["get-budget", "check-budget-readable", "check-within-budget", "reject-budget-unavailable", "reject-over-budget"],
+      "exits": [
+        { "to": "approve", "label": "Within budget" },
+        { "to": "rejected", "label": "Over budget or unavailable" }
+      ]
+    }
+  ]
+}

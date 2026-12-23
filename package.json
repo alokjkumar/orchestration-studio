@@ -1,34 +1,69 @@
 {
   "name": "orchestration-studio",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
+  "private": true,
   "description": "AI-native prototyping harness for modelling and simulating system behaviour from declarative definitions.",
   "license": "MIT",
   "author": "Alok Kumar",
-  "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.11"
   },
+  "bin": {
+    "orchestration-studio": "dist/cli/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/types/engine/index.d.ts",
+      "import": "./dist/engine/index.js"
+    },
+    "./testing": {
+      "types": "./dist/types/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/cli",
+    "dist/engine",
+    "dist/testing",
+    "dist/chunks",
+    "dist/types",
+    "dist/web",
+    "dist/templates",
+    "dist/docs",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "simulate": "tsx scripts/simulate.ts",
+    "cli": "tsx cli/main.ts",
     "dev": "vite web",
-    "build": "vite build web",
-    "preview": "vite preview web"
+    "build": "npm run build:clean && npm run build:web && npm run build:node && npm run build:types && npm run build:assets",
+    "build:clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build:web": "vite build web",
+    "build:node": "vite build --config vite.node.config.ts",
+    "build:types": "tsc -p tsconfig.build.json",
+    "build:assets": "tsx scripts/build-package.ts",
+    "baseline:record": "tsx scripts/record-baseline.ts",
+    "prepack": "npm run build",
+    "test:acceptance": "bash scripts/acceptance.sh",
+    "preview": "npm run build && node dist/cli/main.js open"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.5",
-    "@xyflow/react": "^13.1.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@dagrejs/dagre": "^3.1.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "@xyflow/react": "^13.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

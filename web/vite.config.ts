@@ -1,26 +1,25 @@
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { workspaceApi } from "../cli/workspace/vite-plugin";
 
-const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
 export default defineConfig({
-  root: fileURLToPath(new URL(".", import.meta.url)),
+  root: path("."),
+  // Relative asset URLs, so the built interface can be served from any local origin.
+  base: "./",
   plugins: [
     react(),
-    {
-      // systems/ lies outside the Vite root, so it is not watched by default. Watching it
-      // lets Vite re-evaluate the systems glob when definitions are added or removed.
-      name: "watch-systems",
-      configureServer(server) {
-        server.watcher.add(fileURLToPath(new URL("../systems", import.meta.url)));
-      },
-    },
+    // The framework repo's own systems/ is opened as a workspace through the same file
+    // API that `orchestration-studio open` serves, with the same live refresh.
+    workspaceApi(path("..")),
   ],
   server: {
     port: 5173,
-    // The app reads ../engine and ../systems, which sit outside web/.
-    fs: { allow: [repoRoot] },
+    // The interface imports ../engine. Nothing else outside web/ is served; the
+    // workspace's systems are only reachable through the workspace API.
+    fs: { allow: [path("."), path("../engine"), path("../node_modules")] },
   },
-  build: { target: "es2022", outDir: "dist", emptyOutDir: true },
+  build: { target: "es2022", outDir: path("../dist/web"), emptyOutDir: true, sourcemap: false },
 });

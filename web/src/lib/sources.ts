@@ -1,32 +1,24 @@
 /**
- * The only Vite-specific code: loads every systems/<dir>/{system,scenarios,presentation}.json as
- * RAW TEXT (so a half-written or malformed file never breaks the module graph) and
- * republishes them whenever Vite hot-updates this module.
+ * Connects the interface to the workspace file API (served by `orchestration-studio
+ * open`, or by the Vite dev server in the framework repo) and publishes every accepted
+ * snapshot to the workspace store. The interface never reads files any other way.
  *
- * Path is relative to this file: web/src/lib → repo root → systems/.
- * Vite re-evaluates the glob when matching files are added, changed or removed.
+ * EventSource reconnects by itself after an error; the server sends the current
+ * snapshot first on every connection, so a reconnect always reconciles against the
+ * latest state of the workspace.
  */
-import { rawFilesStore, type RawFiles } from "./store";
+import { workspaceStore } from "./store";
+import { applyDisconnect, applySnapshot, parseMessage } from "./workspaceSource";
 
-const modules = import.meta.glob("../../../systems/*/{system,scenarios,presentation}.json", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-
-/** Normalise "../../../systems/<dir>/<file>" to "<dir>/<file>". */
-function normalise(raw: Record<string, string>): RawFiles {
-  const out: RawFiles = {};
-  for (const [path, text] of Object.entries(raw)) {
-    const match = /systems\/([^/]+)\/(system|scenarios|presentation)\.json$/.exec(path);
-    if (match) out[`${match[1]}/${match[2]}.json`] = text;
-  }
-  return out;
-}
-
-rawFilesStore.set(normalise(modules));
+const events = new EventSource("/api/events");
+events.addEventListener("snapshot", (event) => {
+  const message = parseMessage((event as MessageEvent<string>).data);
+  if (message) workspaceStore.set(applySnapshot(workspaceStore.get(), message));
+});
+events.addEventListener("error", () => workspaceStore.set(applyDisconnect(workspaceStore.get())));
 
 if (import.meta.hot) {
-  // Self-accept: on any change the module re-runs and the line above republishes.
+  // A hot update of this module would open a second stream: close the old one first.
+  import.meta.hot.dispose(() => events.close());
   import.meta.hot.accept();
 }

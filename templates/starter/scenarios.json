@@ -1,0 +1,51 @@
+{
+  "scenarios": [
+    {
+      "name": "approved-within-budget",
+      "description": "A positive amount within the remaining budget is approved.",
+      "input": { "department": "engineering", "amount": 12000 },
+      "expect": {
+        "outcome": { "result": "approved" },
+        "state": { "status": "approved", "reason": null },
+        "visited": ["get-budget", "check-within-budget", "approve"]
+      }
+    },
+    {
+      "name": "approved-at-exact-budget",
+      "description": "An amount equal to the remaining budget is still approved.",
+      "input": { "department": "engineering", "amount": 50000 },
+      "expect": { "outcome": { "result": "approved" }, "state": { "status": "approved", "reason": null } }
+    },
+    {
+      "name": "rejected-over-budget",
+      "description": "An amount above the remaining budget is rejected.",
+      "input": { "department": "engineering", "amount": 50001 },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "over_budget" },
+        "state": { "status": "rejected", "reason": "over_budget" },
+        "notVisited": ["approve"]
+      }
+    },
+    {
+      "name": "rejected-invalid-amount",
+      "description": "A zero amount is rejected before the budget is checked.",
+      "input": { "department": "engineering", "amount": 0 },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "invalid_amount" },
+        "state": { "status": "rejected", "reason": "invalid_amount" },
+        "notVisited": ["get-budget", "approve"]
+      }
+    },
+    {
+      "name": "rejected-budget-unavailable",
+      "description": "When the Budget Service cannot answer, the claim is rejected rather than approved blindly.",
+      "input": { "department": "engineering", "amount": 12000 },
+      "mocks": { "getRemainingBudget": { "status": "unavailable" } },
+      "expect": {
+        "outcome": { "result": "rejected", "reason": "budget_unavailable" },
+        "state": { "status": "rejected", "reason": "budget_unavailable" },
+        "notVisited": ["check-within-budget", "approve"]
+      }
+    }
+  ]
+}

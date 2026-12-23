@@ -26,7 +26,7 @@ import {
   withConfig,
   type Session,
 } from "./lib/session";
-import { rawFilesStore } from "./lib/store";
+import { workspaceStore } from "./lib/store";
 import { collapsedSet, currentPrefs, initialViewState, isCollapsed, viewReducer, type Mode } from "./lib/viewState";
 
 type Tab = "trace" | "node" | "state";
@@ -44,8 +44,14 @@ function readHash(): { dir: string | null; scenario: string | null; mode: Mode }
 }
 
 export function App() {
-  const files = useSyncExternalStore(rawFilesStore.subscribe, rawFilesStore.get);
-  const entries = useMemo(() => discoverSystems(files), [files]);
+  const workspaceState = useSyncExternalStore(workspaceStore.subscribe, workspaceStore.get);
+  const { files, unreadable, workspace } = workspaceState;
+  const entries = useMemo(() => discoverSystems(files, unreadable), [files, unreadable]);
+  /**
+   * Live: the files on screen were confirmed by the workspace on the current connection.
+   * Otherwise they may be out of date, and a suspended run is not resumed against them.
+   */
+  const live = workspaceState.status === "live";
 
   const [selectedDir, setSelectedDir] = useState<string | null>(() => readHash().dir);
   const [session, setSession] = useState<Session | null>(null);
@@ -156,7 +162,15 @@ export function App() {
     return (
       <div className="empty">
         <h1>Orchestration Studio</h1>
-        <p>No systems found. Add a directory under <code>systems/</code> containing a <code>system.json</code>; it will appear here automatically.</p>
+        {workspaceState.position === null ? (
+          <p>{workspaceState.status === "connecting" ? "Connecting to the workspace…" : "The workspace is not reachable. Is orchestration-studio still running?"}</p>
+        ) : (
+          <p>
+            No systems found. Add a directory under <code>{workspace ? `${workspace.root}/systems/` : "systems/"}</code> containing a <code>system.json</code>; it will appear here
+            automatically.
+          </p>
+        )}
+        {!live && workspaceState.position !== null && <p className="hint">Disconnected from the workspace; reconnecting…</p>}
       </div>
     );
   }
@@ -191,7 +205,7 @@ export function App() {
   const setEvents = (events: EventDraft[]) => session && setConfig({ ...session.config, events });
   /** Deliver an event to the suspended run on screen; returns the engine's rejection, if any. */
   const sendEvent = (from: Checkpoint, event: DeliveredEvent) => {
-    if (!session || !entry || !current) return null;
+    if (!session || !entry || !current || !live) return null;
     const outcome = injectEvent(session, entry.definition, liveResult, from, event);
     if (outcome.kind === "accepted") setSession(outcome.session);
     return outcome.kind === "rejected" ? outcome.rejection : null;
@@ -247,7 +261,12 @@ export function App() {
   // Sending an event to the suspended run on screen, and restarting after injection.
   const injector = (compact: boolean) =>
     system &&
-    result?.status === "suspended" && (
+    result?.status === "suspended" &&
+    (!live ? (
+      <div className="hint" role="status">
+        Delivering events is paused until the workspace reconnects and the definition is confirmed.
+      </div>
+    ) : (
       <EventInjector
         key={`${result.waiting.nodeId}:${result.steps}:${continuation?.injected.length ?? 0}`}
         system={system}
@@ -257,7 +276,7 @@ export function App() {
         compact={compact}
         onSend={sendEvent}
       />
-    );
+    ));
   const continuationBar = (compact: boolean) => continuation && <ContinuationBar continuation={continuation} onRestart={restart} compact={compact} />;
 
   const toolbar = (
@@ -355,13 +374,20 @@ export function App() {
       onSelectNode={selectNode}
       onToggleSubprocess={toggleSubprocess}
       fitKey={`${session?.dir}:${view.mode}:${bulkToggles}`}
-      stale={!current}
+      stale={!current || !live}
     />
   );
 
   const topbar = (
     <header className="topbar">
-      <div className="brand">Orchestration Studio</div>
+      <div className="brand" title={workspace ? `Workspace: ${workspace.root}\nOrchestration Studio ${workspace.frameworkVersion}` : undefined}>
+        Orchestration Studio
+        {workspace && (
+          <span className="brand__workspace">
+            {workspace.name} <span className="brand__version">v{workspace.frameworkVersion}</span>
+          </span>
+        )}
+      </div>
       <label className="picker">
         <span>System</span>
         <select value={entry?.dir} onChange={(e) => selectSystem(e.target.value)}>
@@ -433,11 +459,30 @@ export function App() {
     </div>
   );
 
-  const staleBanner = entry && !entry.system && (
-    <div className="stale-banner" role="alert">
-      <strong>Out of date:</strong> <code>systems/{entry.dir}/system.json</code> currently has errors.{" "}
-      {graph ? "Showing the last valid version; simulation is paused." : "Nothing to show until it is valid."}
-    </div>
+  const staleBanner = (
+    <>
+      {!live && (
+        <div className="stale-banner stale-banner--connection" role="alert">
+          <strong>Disconnected from the workspace:</strong> the definition and simulation shown may be out of date. Reconnecting…
+          {continuation || result?.status === "suspended" ? " Events cannot be delivered until the latest definition is confirmed." : ""}
+        </div>
+      )}
+      {entry && !entry.system && (
+        <div className="stale-banner" role="alert">
+          <strong>Out of date:</strong>{" "}
+          {entry.systemProblems.length > 0 && entry.systemProblems.every((p) => p.file === "system.json") ? (
+            <>
+              <code>systems/{entry.dir}/system.json</code> currently has errors.
+            </>
+          ) : (
+            <>
+              <code>systems/{entry.dir}/</code> currently has problems ({entry.systemProblems.map((p) => p.file).join(", ")}).
+            </>
+          )}{" "}
+          {graph ? "Showing the last valid version; simulation is paused." : "Nothing to show until it is valid."}
+        </div>
+      )}
+    </>
   );
 
   const emptyGraph = !graph && (

@@ -1,0 +1,9 @@
+{
+  "system": "customer-onboarding",
+  "files": {
+    "system.json": "992882152354db8fa04f376c250ffdab37664a5ebf29efa5838926243077c0c5",
+    "scenarios.json": "1d3d158e8f85f34f963f6b49a13e7e73c21c9b86baff37fed8c4dd6dc6773f9e",
+    "presentation.json": "d7da6379ee426aeb80e74fbe61216ad929e5b6e6695dd3bf4c49772794f6e621",
+    "requirements.md": "2b62988ef17f1c301d5b144e7a80bff595bb949d9ec913e823c73f40533c6e0c"
+  }
+}

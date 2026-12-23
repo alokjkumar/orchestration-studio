@@ -44,18 +44,48 @@ export interface SystemEntry {
   presentationProblems: Problem[];
 }
 
-export function discoverSystems(files: RawFiles): SystemEntry[] {
-  const dirs = new Map<string, { system?: string; scenarios?: string; presentation?: string }>();
+/**
+ * `unreadable` lists files that exist but could not be read ("<dir>/<file>.json" → why).
+ * Such a system is still listed, with those reasons as system problems, so it is shown
+ * as broken (keeping its last valid version on screen) rather than as deleted.
+ */
+export function discoverSystems(files: RawFiles, unreadable: Record<string, string> = {}): SystemEntry[] {
+  type Kind = "system" | "scenarios" | "presentation";
+  const dirs = new Map<string, { texts: Partial<Record<Kind, string>>; unreadable: [Kind, string][] }>();
+  const slot = (dir: string) => dirs.get(dir) ?? dirs.set(dir, { texts: {}, unreadable: [] }).get(dir)!;
+  const parseKey = (key: string) => /^([^/]+)\/(system|scenarios|presentation)\.json$/.exec(key) as unknown as [string, string, Kind] | null;
   for (const [key, text] of Object.entries(files)) {
-    const match = /^([^/]+)\/(system|scenarios|presentation)\.json$/.exec(key);
-    if (!match) continue;
-    const [, dir, kind] = match as unknown as [string, string, "system" | "scenarios" | "presentation"];
-    dirs.set(dir, { ...dirs.get(dir), [kind]: text });
+    const match = parseKey(key);
+    if (match) slot(match[1]).texts[match[2]] = text;
+  }
+  for (const [key, reason] of Object.entries(unreadable)) {
+    const match = parseKey(key);
+    if (match) slot(match[1]).unreadable.push([match[2], reason]);
   }
   return [...dirs.entries()]
-    .filter(([, f]) => f.system !== undefined)
-    .map(([dir, f]) => buildEntry(dir, f.system!, f.scenarios, f.presentation))
+    .filter(([, f]) => f.texts.system !== undefined || f.unreadable.length > 0)
+    .map(([dir, f]) =>
+      f.unreadable.length > 0 ? unreadableEntry(dir, f.unreadable) : buildEntry(dir, f.texts.system!, f.texts.scenarios, f.texts.presentation),
+    )
     .sort((a, b) => a.dir.localeCompare(b.dir));
+}
+
+/** A system with at least one file that could not be read: listed, not simulated. */
+function unreadableEntry(dir: string, reasons: ["system" | "scenarios" | "presentation", string][]): SystemEntry {
+  return {
+    dir,
+    name: dir,
+    revision: hash(`unreadable\u0000${reasons.map(([k, r]) => `${k}:${r}`).join("\u0000")}`),
+    definition: undefined,
+    system: null,
+    warnings: [],
+    systemProblems: reasons.map(([kind, reason]) => ({ file: `${kind}.json` as Problem["file"], path: "(file)", message: reason })),
+    scenarios: [],
+    scenarioProblems: [],
+    presentationRaw: undefined,
+    subprocesses: [],
+    presentationProblems: [],
+  };
 }
 
 function buildEntry(dir: string, systemText: string, scenariosText: string | undefined, presentationText?: string): SystemEntry {
