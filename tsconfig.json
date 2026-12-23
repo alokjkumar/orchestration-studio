@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["engine", "scripts", "tests", "systems"]
+  "include": ["engine", "scripts", "tests", "systems", "web/src/**/*.test.ts", "web/src/lib/test-fixtures.ts"]
 }

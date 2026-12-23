@@ -384,7 +384,8 @@ export function findForbiddenKeys(value: unknown, path = ""): ValidationIssue[] 
   });
 }
 
-function nodeTransitions(node: Node): string[] {
+/** Target node ids of a node's outgoing transitions, in definition order (decision: onTrue, onFalse). */
+export function nodeTransitions(node: Node): string[] {
   switch (node.type) {
     case "decision":
       return [node.onTrue, node.onFalse];
