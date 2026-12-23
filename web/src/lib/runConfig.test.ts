@@ -129,3 +129,104 @@ describe("modification tracking", () => {
     expect(isModified(reset, baseline)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Response sequences
+// ---------------------------------------------------------------------------
+
+import {
+  appendSequenceCall,
+  fixedFromSequence,
+  mockSummary,
+  moveSequenceCall,
+  removeSequenceCall,
+  replaceSequenceCall,
+  toSequence,
+} from "./runConfig";
+import { serviceInteractionsRaw } from "./test-fixtures";
+
+describe("response sequences", () => {
+  const si = validated(serviceInteractionsRaw());
+  const submitDefault = si.operations.find((o) => o.id === "submit")!.response as any;
+  const seqScenario = (mocks: Record<string, any>) => ({ name: "s", input: {}, mocks, expect: { outcome: { result: "completed" } } }) as ScenarioDefinition;
+  const engine = (config: RunConfig) => {
+    const r = toEngineScenario(si, config);
+    if (!r.ok) throw new Error(JSON.stringify(r.problems));
+    return r.scenario;
+  };
+
+  it("round-trips a sequence, keeping it distinct from a fixed response", () => {
+    const sequence = [{ status: "timeout" }, { status: "accepted", receiptId: "r-2" }];
+    expect(engine(configFromScenario(si, seqScenario({ submit: sequence }))).mocks).toEqual({ submit: sequence });
+    expect(engine(configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }] }))).mocks).toEqual({ submit: [{ status: "timeout" }] });
+    expect(engine(configFromScenario(si, seqScenario({ submit: { status: "timeout" } }))).mocks).toEqual({ submit: { status: "timeout" } });
+  });
+
+  it("shows 'missing' rows per call for default fields a response leaves out", () => {
+    const config = configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }] }));
+    const draft = config.mocks.submit!;
+    expect(draft.mode === "sequence" && draft.responses[0]).toEqual({
+      mode: "fields",
+      fields: [
+        { key: "status", draft: { kind: "string", text: "timeout" } },
+        { key: "receiptId", draft: { kind: "missing" } },
+      ],
+    });
+  });
+
+  it("reports problems per call", () => {
+    const config = configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }, { status: "accepted", receiptId: "r" }] }));
+    const draft = config.mocks.submit!;
+    config.mocks.submit = replaceSequenceCall(draft, 1, { mode: "json", text: "{nope" });
+    const result = toEngineScenario(si, config);
+    expect(result.ok === false && result.problems).toEqual([{ where: "mock.submit[1]", message: "Submit request, call 2: not valid JSON" }]);
+  });
+
+  it("converts fixed → sequence with the current response as call 1", () => {
+    expect(toSequence({ mode: "default" }, submitDefault)).toEqual({ mode: "sequence", responses: [overrideFromDefault(submitDefault)] });
+    const fixed = configFromScenario(si, seqScenario({ submit: { status: "timeout" } })).mocks.submit!;
+    expect(toSequence(fixed, submitDefault)).toEqual({ mode: "sequence", responses: [fixed] });
+  });
+
+  it("converts sequence → fixed using exactly the chosen call's response", () => {
+    const seq = configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }, { status: "accepted", receiptId: "r-2" }] })).mocks.submit!;
+    const config = configFromScenario(si, null);
+    config.mocks.submit = fixedFromSequence(seq, 1);
+    expect(engine(config).mocks).toEqual({ submit: { status: "accepted", receiptId: "r-2" } });
+    config.mocks.submit = fixedFromSequence(seq, 0);
+    expect(engine(config).mocks).toEqual({ submit: { status: "timeout" } });
+  });
+
+  it("adds, removes and reorders calls; never removes the last one", () => {
+    let seq = toSequence({ mode: "default" }, submitDefault);
+    seq = appendSequenceCall(seq, submitDefault);
+    expect(seq.mode === "sequence" && seq.responses).toHaveLength(2);
+    seq = replaceSequenceCall(seq, 0, { mode: "fields", fields: [{ key: "status", draft: { kind: "string", text: "timeout" } }] });
+    seq = moveSequenceCall(seq, 0, 1);
+    const config = configFromScenario(si, null);
+    config.mocks.submit = seq;
+    expect(engine(config).mocks.submit).toEqual([submitDefault, { status: "timeout" }]);
+    expect(moveSequenceCall(seq, 0, -1)).toBe(seq);
+    const single = removeSequenceCall(seq, 0);
+    expect(single.mode === "sequence" && single.responses).toHaveLength(1);
+    expect(removeSequenceCall(single, 0)).toBe(single);
+  });
+
+  it("summarises default, fixed, 1-entry and multi-entry mocks distinctly", () => {
+    const one = toSequence({ mode: "default" }, submitDefault);
+    expect([
+      mockSummary({ mode: "default" }),
+      mockSummary(overrideFromDefault(submitDefault)),
+      mockSummary(one),
+      mockSummary(appendSequenceCall(appendSequenceCall(one, submitDefault), submitDefault)),
+    ]).toEqual(["default response", "fixed response", "sequence of 1", "sequence of 3"]);
+  });
+
+  it("treats a sequence edit as an override, and reset restores the scenario", () => {
+    const baseline = configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }, { status: "accepted", receiptId: "r" }] }));
+    const edited = structuredClone(baseline);
+    edited.mocks.submit = removeSequenceCall(edited.mocks.submit!, 1);
+    expect(isMockOverridden(edited, baseline, "submit")).toBe(true);
+    expect(isModified(baseline, configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }, { status: "accepted", receiptId: "r" }] })))).toBe(false);
+  });
+});

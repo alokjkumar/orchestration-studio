@@ -10,7 +10,7 @@
  * wrong type (e.g. "85" for a number) is kept as raw JSON rather than coerced.
  */
 import { matchesInputType } from "../../../engine/schema";
-import type { InputField, InputType, JsonObject, JsonValue, ScenarioDefinition, SystemDefinition } from "../../../engine/types";
+import type { InputField, InputType, JsonObject, JsonValue, MockResponse, ScenarioDefinition, SystemDefinition } from "../../../engine/types";
 
 // ---------------------------------------------------------------------------
 // Draft model
@@ -34,8 +34,17 @@ export interface MockField {
   draft: FieldDraft;
 }
 
-/** One operation's mock: the system default, a field-by-field override, or whole-response JSON. */
-export type MockDraft = { mode: "default" } | { mode: "fields"; fields: MockField[] } | { mode: "json"; text: string };
+/** One response: field-by-field, or whole-response JSON. */
+export type ResponseDraft = { mode: "fields"; fields: MockField[] } | { mode: "json"; text: string };
+
+/**
+ * One operation's mock:
+ * - "default": the operation's own response, on every call;
+ * - a fixed ResponseDraft ("fields" / "json"): the same response on every call;
+ * - "sequence": one response per call, in order. A call beyond the last response stops
+ *   the simulation, so a 1-entry sequence is not the same as a fixed response.
+ */
+export type MockDraft = { mode: "default" } | ResponseDraft | { mode: "sequence"; responses: ResponseDraft[] };
 
 export interface RunConfig {
   inputs: Record<string, InputDraft>;
@@ -50,7 +59,7 @@ export interface DraftProblem {
   message: string;
 }
 
-export type EngineScenario = { input: Record<string, unknown>; mocks: Record<string, JsonObject> };
+export type EngineScenario = { input: Record<string, unknown>; mocks: Record<string, MockResponse> };
 
 // ---------------------------------------------------------------------------
 // Scenario → drafts
@@ -59,7 +68,7 @@ export type EngineScenario = { input: Record<string, unknown>; mocks: Record<str
 /** The configuration a scenario describes (or the system defaults when there is no scenario). */
 export function configFromScenario(system: SystemDefinition, scenario: ScenarioDefinition | null): RunConfig {
   const input = (scenario?.input ?? {}) as Record<string, unknown>;
-  const mocks = (scenario?.mocks ?? {}) as Record<string, JsonObject>;
+  const mocks = (scenario?.mocks ?? {}) as Record<string, MockResponse>;
 
   const inputs: Record<string, InputDraft> = {};
   for (const [key, field] of Object.entries(system.input)) {
@@ -72,11 +81,16 @@ export function configFromScenario(system: SystemDefinition, scenario: ScenarioD
 
   const mockDrafts: Record<string, MockDraft> = {};
   for (const op of system.operations) {
-    mockDrafts[op.id] = Object.hasOwn(mocks, op.id)
-      ? { mode: "fields", fields: fieldsFromResponse(mocks[op.id]!, op.response as JsonObject) }
-      : { mode: "default" };
+    mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.response as JsonObject) : { mode: "default" };
   }
   return { inputs, extraInputs, mocks: mockDrafts };
+}
+
+export function mockDraftFromScenario(mock: MockResponse, defaultResponse: JsonObject): MockDraft {
+  if (Array.isArray(mock)) {
+    return { mode: "sequence", responses: mock.map((response) => ({ mode: "fields", fields: fieldsFromResponse(response, defaultResponse) })) };
+  }
+  return { mode: "fields", fields: fieldsFromResponse(mock, defaultResponse) };
 }
 
 export function inputDraftFromValue(value: unknown, type: InputType): InputDraft {
@@ -107,8 +121,66 @@ export function fieldDraftFromValue(value: JsonValue): FieldDraft {
 }
 
 /** Start an override from the operation's default response. */
-export function overrideFromDefault(defaultResponse: JsonObject): MockDraft {
+export function overrideFromDefault(defaultResponse: JsonObject): ResponseDraft {
   return { mode: "fields", fields: fieldsFromResponse(defaultResponse, defaultResponse) };
+}
+
+// ---------------------------------------------------------------------------
+// Fixed response ↔ response sequence
+// ---------------------------------------------------------------------------
+
+/** Turn a mock into a sequence whose first call returns what the mock returns now. */
+export function toSequence(draft: MockDraft, defaultResponse: JsonObject): MockDraft {
+  if (draft.mode === "sequence") return draft;
+  return { mode: "sequence", responses: [draft.mode === "default" ? overrideFromDefault(defaultResponse) : draft] };
+}
+
+/** Use the response of call `index` (0-based) for every call. The other responses are dropped. */
+export function fixedFromSequence(draft: MockDraft, index: number): MockDraft {
+  if (draft.mode !== "sequence") return draft;
+  return draft.responses[index] ?? draft;
+}
+
+/** A copy of the last response, appended as the next call. */
+export function appendSequenceCall(draft: MockDraft, defaultResponse: JsonObject): MockDraft {
+  if (draft.mode !== "sequence") return draft;
+  const last = draft.responses.at(-1) ?? overrideFromDefault(defaultResponse);
+  return { mode: "sequence", responses: [...draft.responses, structuredClone(last)] };
+}
+
+/** Remove call `index`. A sequence always keeps at least one response. */
+export function removeSequenceCall(draft: MockDraft, index: number): MockDraft {
+  if (draft.mode !== "sequence" || draft.responses.length <= 1) return draft;
+  return { mode: "sequence", responses: draft.responses.filter((_, i) => i !== index) };
+}
+
+/** Move call `index` one place earlier (-1) or later (+1). */
+export function moveSequenceCall(draft: MockDraft, index: number, delta: -1 | 1): MockDraft {
+  if (draft.mode !== "sequence") return draft;
+  const target = index + delta;
+  if (target < 0 || target >= draft.responses.length) return draft;
+  const responses = [...draft.responses];
+  [responses[index], responses[target]] = [responses[target]!, responses[index]!];
+  return { mode: "sequence", responses };
+}
+
+export function replaceSequenceCall(draft: MockDraft, index: number, response: ResponseDraft): MockDraft {
+  if (draft.mode !== "sequence") return draft;
+  return { mode: "sequence", responses: draft.responses.map((r, i) => (i === index ? response : r)) };
+}
+
+/** Short description for the operation card: keeps fixed, 1-entry and multi-entry sequences distinct. */
+export function mockSummary(draft: MockDraft): string {
+  switch (draft.mode) {
+    case "default":
+      return "default response";
+    case "fields":
+      return "fixed response";
+    case "json":
+      return "fixed response (JSON)";
+    case "sequence":
+      return `sequence of ${draft.responses.length}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,10 +205,25 @@ export function toEngineScenario(system: SystemDefinition, config: RunConfig): T
     else input[key] = parsed.value;
   }
 
-  const mocks: Record<string, JsonObject> = {};
+  const mocks: Record<string, MockResponse> = {};
   for (const op of system.operations) {
     const draft = config.mocks[op.id] ?? { mode: "default" };
     if (draft.mode === "default") continue;
+    if (draft.mode === "sequence") {
+      if (draft.responses.length === 0) {
+        problems.push({ where: `mock.${op.id}`, message: `${op.label}: a response sequence needs at least one response` });
+        continue;
+      }
+      const responses: JsonObject[] = [];
+      draft.responses.forEach((r, i) => {
+        const response = mockResponse(r);
+        if (!response.ok) {
+          problems.push(...response.problems.map((p) => ({ where: `mock.${op.id}[${i}]${p.key ? `.${p.key}` : ""}`, message: `${op.label}, call ${i + 1}: ${p.message}` })));
+        } else responses.push(response.value);
+      });
+      if (responses.length === draft.responses.length) mocks[op.id] = responses;
+      continue;
+    }
     const response = mockResponse(draft);
     if (!response.ok) problems.push(...response.problems.map((p) => ({ where: `mock.${op.id}${p.key ? `.${p.key}` : ""}`, message: `${op.label}: ${p.message}` })));
     else mocks[op.id] = response.value;
@@ -172,7 +259,7 @@ export function inputValue(draft: InputDraft, field: InputField): InputValue {
   }
 }
 
-function mockResponse(draft: Exclude<MockDraft, { mode: "default" }>):
+function mockResponse(draft: ResponseDraft):
   | { ok: true; value: JsonObject }
   | { ok: false; problems: Array<{ key?: string; message: string }> } {
   if (draft.mode === "json") {

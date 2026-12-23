@@ -131,3 +131,33 @@ describe("reconcile", () => {
     expect(converted.ok && converted.scenario.input).toEqual({ amount: 5 });
   });
 });
+
+describe("reconcile with response sequences", () => {
+  // Uses the reference flow's getBalance operation (default { availableBalance }).
+  const seq = (mocks: Record<string, any>) => scenario({ amount: 100 }, mocks);
+
+  it("reloads a changed sequence from the scenario file when the user has not edited it", () => {
+    const prev = start(v1, seq({ getBalance: [{ availableBalance: 1 }] }));
+    const next = reconcile(prev, { system: v1, scenario: seq({ getBalance: [{ availableBalance: 1 }, { availableBalance: 2 }] }) });
+    const r = toEngineScenario(v1, next.config);
+    expect(r.ok && r.scenario.mocks.getBalance).toEqual([{ availableBalance: 1 }, { availableBalance: 2 }]);
+    expect(next.notices[0]?.message).toContain("Get available balance");
+  });
+
+  it("keeps an edited sequence and refreshes each call's missing rows from the new default", () => {
+    const prev = start(v1, seq({ getBalance: [{ availableBalance: 1 }, { availableBalance: 2 }] }), (c) => {
+      const d = c.mocks.getBalance!;
+      if (d.mode === "sequence") d.responses = [d.responses[0]!];
+      return c;
+    });
+    const v1WithCurrency = v2((raw) => (raw.operations.find((o: any) => o.id === "getBalance").response.currency = "GBP"));
+    const next = reconcile(prev, { system: v1WithCurrency, scenario: seq({ getBalance: [{ availableBalance: 1 }, { availableBalance: 2 }] }) });
+    const draft = next.config.mocks.getBalance!;
+    expect(draft.mode).toBe("sequence");
+    expect(draft.mode === "sequence" && draft.responses).toHaveLength(1);
+    expect(draft.mode === "sequence" && draft.responses[0]!.mode === "fields" && draft.responses[0]!.fields.map((f) => [f.key, f.draft.kind])).toEqual([
+      ["availableBalance", "number"],
+      ["currency", "missing"],
+    ]);
+  });
+});

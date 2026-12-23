@@ -516,7 +516,8 @@ textarea {
   color: var(--muted);
 }
 .op-card__state--fields,
-.op-card__state--json {
+.op-card__state--json,
+.op-card__state--sequence {
   color: var(--accent);
   font-weight: 600;
 }
@@ -525,8 +526,46 @@ textarea {
 }
 .op-card__actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 14px;
   margin-top: 8px;
+}
+
+/* Response sequences: one response per call. */
+.hint--warning {
+  color: var(--warn, #9a6700);
+}
+.mock-sequence__list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mock-sequence__call {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 6px 8px 8px;
+}
+.mock-sequence__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+.mock-sequence__tools {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+}
+.mock-sequence__tools .link:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .mock-fields {
@@ -1507,4 +1546,64 @@ textarea {
 .wf-frame--tag .wf-frame__header {
   max-width: none;
   overflow: visible;
+}
+
+/* Service calls: operation call numbers, requests. */
+.badge--call {
+  margin-left: 6px;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.trace__request {
+  color: var(--muted);
+}
+.inspector__label {
+  margin: 6px 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.request-table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.request-table td {
+  padding: 2px 8px 2px 0;
+  vertical-align: top;
+}
+
+/* Repeated service calls on workflow nodes and call stubs (node- or call-level counts). */
+.wf-calls {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  vertical-align: middle;
+}
+.wf-calls-corner {
+  position: absolute;
+  top: -21px;
+  left: 10px;
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+.wf-calls-corner .wf-calls {
+  margin-left: 0;
+  background: var(--surface, #fff);
+  box-shadow: 0 0 0 2px var(--warn-soft);
 }

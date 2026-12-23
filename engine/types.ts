@@ -39,6 +39,8 @@ export type State = Record<string, Primitive>;
 export type ResolvedInput = Record<string, Primitive>;
 
 export type ScenarioRun = z.input<typeof ScenarioRunSchema>;
+/** A scenario mock: a fixed response for every call, or a sequence consumed one response per call. */
+export type MockResponse = JsonObject | JsonObject[];
 export type ScenarioDefinition = z.output<typeof ScenarioSchema>;
 export type ScenarioExpectation = ScenarioDefinition["expect"];
 
@@ -110,7 +112,17 @@ export type TraceEntry =
       target: ComponentRef;
       operation: { id: string; label: string };
       response: JsonObject;
-      responseSource: "default" | "scenario";
+      /** "default": the operation's response; "scenario": a fixed scenario mock; "sequence": the next entry of a scenario mock sequence. */
+      responseSource: "default" | "scenario" | "sequence";
+      /**
+       * Operation-level call number in this run (1-based), counted across every node that
+       * calls this operation. It selects the sequence entry; it is not a per-node count.
+       */
+      invocation: number;
+      /** Length of the scenario's mock sequence; only when responseSource is "sequence". */
+      sequenceLength?: number;
+      /** The resolved request payload; only when the node declares a request. */
+      request?: Record<string, Operand>;
     })
   | (TraceEntryBase & { nodeType: "decision"; left: Operand; op: Operator; right: Operand; result: boolean })
   | (TraceEntryBase & { nodeType: "action"; action: ActionName; args: Operand[]; result: number; assignTo: string })

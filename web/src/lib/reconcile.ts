@@ -117,8 +117,11 @@ export function reconcile(
   return { config, baseline, notices };
 }
 
-/** A field-override keeps the user's rows; "missing" rows follow the current default response. */
+/** A field-override keeps the user's rows; "missing" rows follow the current default response (per call in a sequence). */
 function refreshMissingRows(draft: MockDraft, defaultResponse: JsonObject): MockDraft {
+  if (draft.mode === "sequence") {
+    return { mode: "sequence", responses: draft.responses.map((r) => refreshMissingRows(r, defaultResponse) as typeof r) };
+  }
   if (draft.mode !== "fields") return draft;
   const kept = draft.fields.filter((f) => f.draft.kind !== "missing" || Object.hasOwn(defaultResponse, f.key));
   return { mode: "fields", fields: withMissingRows(kept, defaultResponse) };
