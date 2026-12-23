@@ -163,6 +163,22 @@ There are two kinds of test. Keep them apart.
 - New node type: add a schema to the `NodeSchema` union, a case in `executeNode()`, a `TraceEntry` variant, transition and value-source handling in `schema.ts`, CLI printing, README docs and tests.
 - Keep every trace entry self-describing, so a UI can rebuild the execution path without re-running any logic.
 
+## Branches
+
+The full convention, with examples, is in `CONTRIBUTING.md`. Cut every branch from `main` and give it a prefix:
+
+| Prefix | For |
+|---|---|
+| `feature/` | Changes to the harness: `engine/`, `web/`, `scripts/`, framework tests, tooling, configuration |
+| `system/` | New or modified system prototypes under `systems/<name>/` (e.g. `system/customer-onboarding-email-verification`) |
+| `fix/` | Bug fixes |
+| `experiment/` | Technical experiments. Never merged into `main` as they are |
+| `docs/` | Documentation only |
+
+- Pick the prefix from the change's main purpose. Keep harness and system changes on separate branches: a system change that needs a harness change waits for a `feature/` branch.
+- Commit, merge or tag only when asked. Merge with `--no-ff` ("Merge <branch>: <summary>"). Never push to a remote unless asked.
+- **The workshop baseline is protected.** `systems/customer-onboarding` on `main` is the starting point for workshop participants. Do workshop extensions (email verification, retries, async continuation) on `system/customer-onboarding-<topic>` branches, and do not merge them, or change the baseline on `main`, without explicit approval.
+
 ## Conventions
 
 - TypeScript is strict ESM with no build step. See "Testing" for how tests are organised.
