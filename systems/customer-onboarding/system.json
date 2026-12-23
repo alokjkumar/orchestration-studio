@@ -1,0 +1,314 @@
+{
+  "id": "customer-onboarding",
+  "name": "Customer Onboarding Platform",
+  "description": "Fictional centralised onboarding: validate a registration, check the Customer Directory for an existing account, and create an account through the Account Service. All services are simulated and all data is synthetic.",
+  "maxSteps": 50,
+  "components": [
+    {
+      "id": "onboarding-orchestrator",
+      "label": "Onboarding Orchestrator",
+      "description": "Receives registration requests from customer-facing products, coordinates onboarding and owns the registration status."
+    },
+    {
+      "id": "customer-directory",
+      "label": "Customer Directory",
+      "description": "Knows which customers already have an account, looked up by email address."
+    },
+    {
+      "id": "account-service",
+      "label": "Account Service",
+      "description": "Creates customer accounts."
+    }
+  ],
+  "operations": [
+    {
+      "id": "findCustomer",
+      "component": "customer-directory",
+      "label": "Find customer by email",
+      "description": "Returns status \"found\" (an account already exists for this email) or \"not_found\". Returns \"unavailable\" or \"timeout\" when the directory cannot answer. Any other status is an invalid response.",
+      "response": { "status": "not_found" }
+    },
+    {
+      "id": "createAccount",
+      "component": "account-service",
+      "label": "Create account",
+      "description": "Returns status \"created\" with the new accountId, or \"failed\" when the account could not be created. Returns \"unavailable\" or \"timeout\" when the service cannot answer. Any other status, or \"created\" without an accountId, is an invalid response.",
+      "response": { "status": "created", "accountId": "acct-0001" }
+    }
+  ],
+  "input": {
+    "fullName": {
+      "type": "string",
+      "label": "Full name",
+      "description": "The customer's name. Must not be empty."
+    },
+    "email": {
+      "type": "string",
+      "label": "Email address",
+      "description": "The customer's email address; also identifies an existing account. Must not be empty."
+    },
+    "sourceProduct": {
+      "type": "string",
+      "label": "Originating product",
+      "description": "The customer-facing product that sent the registration, e.g. \"mobile-app\". Must not be empty."
+    }
+  },
+  "initialState": {
+    "status": "received",
+    "reason": null,
+    "accountId": null
+  },
+  "nodes": [
+    {
+      "id": "receive-registration",
+      "type": "trigger",
+      "label": "Receive registration request",
+      "component": "onboarding-orchestrator",
+      "next": "check-name-present"
+    },
+    {
+      "id": "check-name-present",
+      "type": "decision",
+      "label": "Name provided?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "input.fullName" }, "op": "neq", "right": { "value": "" } },
+      "onTrue": "check-email-present",
+      "onFalse": "reject-missing-name"
+    },
+    {
+      "id": "check-email-present",
+      "type": "decision",
+      "label": "Email provided?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "input.email" }, "op": "neq", "right": { "value": "" } },
+      "onTrue": "check-source-product-present",
+      "onFalse": "reject-missing-email"
+    },
+    {
+      "id": "check-source-product-present",
+      "type": "decision",
+      "label": "Originating product provided?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "input.sourceProduct" }, "op": "neq", "right": { "value": "" } },
+      "onTrue": "find-customer",
+      "onFalse": "reject-missing-source-product"
+    },
+    {
+      "id": "find-customer",
+      "type": "service",
+      "label": "Look up customer in directory",
+      "component": "onboarding-orchestrator",
+      "target": "customer-directory",
+      "operation": "findCustomer",
+      "next": "check-directory-status-readable"
+    },
+    {
+      "id": "check-directory-status-readable",
+      "type": "decision",
+      "label": "Directory status is readable?",
+      "description": "A missing or non-text status cannot be interpreted.",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.findCustomer.status" }, "op": "hasType", "right": { "value": "string" } },
+      "onTrue": "check-customer-exists",
+      "onFalse": "fail-directory-invalid-response"
+    },
+    {
+      "id": "check-customer-exists",
+      "type": "decision",
+      "label": "Customer already has an account?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.findCustomer.status" }, "op": "eq", "right": { "value": "found" } },
+      "onTrue": "mark-sign-in-required",
+      "onFalse": "check-customer-not-found"
+    },
+    {
+      "id": "check-customer-not-found",
+      "type": "decision",
+      "label": "Directory confirms no account?",
+      "description": "Only a definite \"not_found\" allows a new account, so a directory failure can never create a duplicate.",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.findCustomer.status" }, "op": "eq", "right": { "value": "not_found" } },
+      "onTrue": "create-account",
+      "onFalse": "check-directory-unavailable"
+    },
+    {
+      "id": "check-directory-unavailable",
+      "type": "decision",
+      "label": "Directory unavailable?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.findCustomer.status" }, "op": "in", "right": { "value": ["unavailable", "timeout"] } },
+      "onTrue": "fail-directory-unavailable",
+      "onFalse": "fail-directory-invalid-response"
+    },
+    {
+      "id": "create-account",
+      "type": "service",
+      "label": "Request account creation",
+      "component": "onboarding-orchestrator",
+      "target": "account-service",
+      "operation": "createAccount",
+      "next": "check-account-status-readable"
+    },
+    {
+      "id": "check-account-status-readable",
+      "type": "decision",
+      "label": "Account status is readable?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.createAccount.status" }, "op": "hasType", "right": { "value": "string" } },
+      "onTrue": "check-account-created",
+      "onFalse": "fail-account-invalid-response"
+    },
+    {
+      "id": "check-account-created",
+      "type": "decision",
+      "label": "Account created?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.createAccount.status" }, "op": "eq", "right": { "value": "created" } },
+      "onTrue": "check-account-id-readable",
+      "onFalse": "check-account-service-unavailable"
+    },
+    {
+      "id": "check-account-id-readable",
+      "type": "decision",
+      "label": "Account ID returned?",
+      "description": "\"created\" without a text accountId is an invalid response: the customer cannot be told which account was created.",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.createAccount.accountId" }, "op": "hasType", "right": { "value": "string" } },
+      "onTrue": "mark-onboarded",
+      "onFalse": "fail-account-invalid-response"
+    },
+    {
+      "id": "check-account-service-unavailable",
+      "type": "decision",
+      "label": "Account Service unavailable?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.createAccount.status" }, "op": "in", "right": { "value": ["unavailable", "timeout"] } },
+      "onTrue": "fail-account-service-unavailable",
+      "onFalse": "check-account-creation-failed"
+    },
+    {
+      "id": "check-account-creation-failed",
+      "type": "decision",
+      "label": "Account creation refused?",
+      "component": "onboarding-orchestrator",
+      "condition": { "left": { "ref": "responses.createAccount.status" }, "op": "eq", "right": { "value": "failed" } },
+      "onTrue": "fail-account-creation",
+      "onFalse": "fail-account-invalid-response"
+    },
+    {
+      "id": "mark-onboarded",
+      "type": "stateUpdate",
+      "label": "Record new account",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "onboarded" }, "accountId": { "ref": "responses.createAccount.accountId" } },
+      "next": "onboarded"
+    },
+    {
+      "id": "onboarded",
+      "type": "outcome",
+      "label": "Customer onboarded",
+      "component": "onboarding-orchestrator",
+      "result": "onboarded"
+    },
+    {
+      "id": "mark-sign-in-required",
+      "type": "stateUpdate",
+      "label": "Direct customer to sign in",
+      "description": "An account already exists for this email, so no new account is created.",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "sign_in_required" }, "reason": { "value": "account_exists" } },
+      "next": "sign-in-required"
+    },
+    {
+      "id": "sign-in-required",
+      "type": "outcome",
+      "label": "Customer should sign in",
+      "component": "onboarding-orchestrator",
+      "result": "sign_in_required",
+      "reason": { "ref": "state.reason" }
+    },
+    {
+      "id": "reject-missing-name",
+      "type": "stateUpdate",
+      "label": "Reject: name missing",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "rejected" }, "reason": { "value": "missing_name" } },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-missing-email",
+      "type": "stateUpdate",
+      "label": "Reject: email missing",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "rejected" }, "reason": { "value": "missing_email" } },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-missing-source-product",
+      "type": "stateUpdate",
+      "label": "Reject: originating product missing",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "rejected" }, "reason": { "value": "missing_source_product" } },
+      "next": "rejected"
+    },
+    {
+      "id": "rejected",
+      "type": "outcome",
+      "label": "Registration rejected",
+      "component": "onboarding-orchestrator",
+      "result": "rejected",
+      "reason": { "ref": "state.reason" }
+    },
+    {
+      "id": "fail-directory-unavailable",
+      "type": "stateUpdate",
+      "label": "Fail: directory unavailable",
+      "description": "The directory is unavailable or timed out. Without knowing whether an account exists, no account is created.",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "directory_unavailable" } },
+      "next": "failed"
+    },
+    {
+      "id": "fail-directory-invalid-response",
+      "type": "stateUpdate",
+      "label": "Fail: invalid directory response",
+      "description": "The directory answered with a missing, non-text or unrecognised status. No account is created.",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "directory_invalid_response" } },
+      "next": "failed"
+    },
+    {
+      "id": "fail-account-service-unavailable",
+      "type": "stateUpdate",
+      "label": "Fail: Account Service unavailable",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "account_service_unavailable" } },
+      "next": "failed"
+    },
+    {
+      "id": "fail-account-creation",
+      "type": "stateUpdate",
+      "label": "Fail: account not created",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "account_creation_failed" } },
+      "next": "failed"
+    },
+    {
+      "id": "fail-account-invalid-response",
+      "type": "stateUpdate",
+      "label": "Fail: invalid Account Service response",
+      "description": "The Account Service answered with a missing, non-text or unrecognised status, or reported \"created\" without an account ID.",
+      "component": "onboarding-orchestrator",
+      "set": { "status": { "value": "failed" }, "reason": { "value": "account_invalid_response" } },
+      "next": "failed"
+    },
+    {
+      "id": "failed",
+      "type": "outcome",
+      "label": "Onboarding failed",
+      "component": "onboarding-orchestrator",
+      "result": "failed",
+      "reason": { "ref": "state.reason" }
+    }
+  ]
+}
