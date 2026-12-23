@@ -4,13 +4,14 @@ A fictional transaction flow used as the reference example for Orchestration Stu
 
 ## Goal
 
-Accept a transaction only when it is valid, the account has enough funds, its fraud risk is below the review threshold, compliance screening passes, and the ledger successfully reserves the funds. Hold the transaction for manual review instead of processing it further if its fraud risk is high, the fraud service gives no valid score, or compliance screening times out.
+Accept a transaction only when it is valid, the account is open, the account has enough funds, its fraud risk is below the review threshold, compliance screening passes, and the ledger successfully reserves the funds. Hold the transaction for manual review instead of processing it further if its fraud risk is high, the fraud service gives no valid score, or compliance screening times out.
 
 ## Components
 
 | Component | Responsibility |
 |---|---|
 | Transaction Service | Orchestrates the flow and owns the transaction status. |
+| Account Service | Holds account lifecycle status. Operation: **Get account status**. Response: `status`, one of `OPEN`, `CLOSED`, `IN_CLOSURE` or `SEIZED`. |
 | Ledger | Holds balances. Operations: **Get available balance**, **Reserve funds**. |
 | Fraud Scoring | Scores fraud risk. Operation: **Score fraud risk**. Response: `status` (`ok`, `unavailable` or `timeout`) and, when `ok`, `riskScore` (a number from 0 to 100; higher is riskier). |
 | Compliance Screening | Screens transactions. Operation: **Screen transaction** (`passed`, `failed` or `timeout`). |
@@ -30,16 +31,20 @@ Input that is malformed (missing fields, wrong types, fractional amounts) is ref
 1. Receive the transaction.
 2. Validate the amount: it must be greater than zero.
 3. Validate the currency: it must be one of GBP, EUR or USD.
-4. Retrieve the available balance from the Ledger.
-5. Check for sufficient funds: the available balance must be at least the amount.
-6. Obtain a fraud risk score from Fraud Scoring. In this order:
+4. Check the account status with the Account Service:
+   1. If the status is `OPEN`, continue.
+   2. If it is `CLOSED`, `IN_CLOSURE` or `SEIZED`, **reject** (`account_invalid_status`) and stop.
+   3. Otherwise **reject** (`account_status_unknown`) and stop. This covers a missing, null, non-text or unrecognised status, and the service being unavailable or timing out.
+5. Retrieve the available balance from the Ledger.
+6. Check for sufficient funds: the available balance must be at least the amount.
+7. Obtain a fraud risk score from Fraud Scoring. In this order:
    1. If the service is unavailable or timed out, mark the transaction **pending review** (`fraud_service_unavailable`) and stop.
    2. If the response is invalid (status missing or not `ok`, or score missing, not a number, or outside 0–100), mark it **pending review** (`invalid_fraud_response`) and stop.
    3. If the score is 80 or higher, mark it **pending review** (`high_fraud_risk`) and stop.
    4. Otherwise continue. In every pending review case, no funds are reserved.
-7. Call Compliance Screening. If it times out, mark the transaction **pending review** and stop. No funds are reserved.
-8. Reserve the funds on the Ledger.
-9. Return **accepted**.
+8. Call Compliance Screening. If it times out, mark the transaction **pending review** and stop. No funds are reserved.
+9. Reserve the funds on the Ledger.
+10. Return **accepted**.
 
 ## Business rules
 
@@ -63,6 +68,10 @@ Input that is malformed (missing fields, wrong types, fractional amounts) is ref
 - **BR-15:** If the fraud service is unavailable (status `unavailable` or `timeout`), the transaction goes into **pending review** with reason `fraud_service_unavailable`.
 - **BR-16:** A fraud service failure is a business outcome (pending review), not a simulation error. A simulation error means the definition or scenario could not be executed (see "Service failures vs simulation errors").
 - **BR-12:** On pending review, no funds are reserved and no later step runs, whatever the reason.
+- **BR-17:** The account status is checked after the currency is validated and before the balance is retrieved.
+- **BR-18:** Only an `OPEN` account continues. Status values are case-sensitive, so `open` is not `OPEN`.
+- **BR-19:** An account that is `CLOSED`, `IN_CLOSURE` or `SEIZED` is **rejected** with reason `account_invalid_status`. The balance is not retrieved, no funds are reserved and no later step runs.
+- **BR-20:** Any other account status is **rejected** with reason `account_status_unknown`. That covers a missing, null, non-text or unrecognised value, and `unavailable` or `timeout` when the service cannot answer. No later step runs. Like fraud failures (BR-16), this is a business outcome, not a simulation error.
 
 ## Outcomes
 
@@ -71,6 +80,8 @@ Input that is malformed (missing fields, wrong types, fractional amounts) is ref
 | accepted | (none) | All checks passed and funds were reserved. |
 | rejected | `invalid_amount` | Amount ≤ 0. |
 | rejected | `unsupported_currency` | Currency is not GBP, EUR or USD. |
+| rejected | `account_invalid_status` | Account status is `CLOSED`, `IN_CLOSURE` or `SEIZED`. |
+| rejected | `account_status_unknown` | Account status is missing, null, not text, unrecognised, or the service is unavailable or timed out. |
 | rejected | `insufficient_funds` | Available balance < amount. |
 | rejected | `compliance_failed` | Screening returned `failed` (or any status other than `passed` or `timeout`). |
 | pending_review | `fraud_service_unavailable` | Fraud service returned status `unavailable` or `timeout`. |

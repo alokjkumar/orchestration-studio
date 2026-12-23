@@ -40,6 +40,12 @@ describe(`${SYSTEM} coverage`, () => {
       "fraud-score-above-maximum",
       "fraud-score-null",
       "fraud-service-unavailable",
+      "account-closed",
+      "account-in-closure",
+      "account-seized",
+      "account-status-unrecognised",
+      "account-status-missing",
+      "account-service-unavailable",
     ]) {
       expect(names).toContain(required);
     }
@@ -67,6 +73,30 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
       expect(reservations).toEqual([]);
       if (result.finalState) expect(result.finalState.reservedAmount).toBe(0);
     }
+  });
+
+  it("checks the account status after the currency and before the balance; only OPEN continues (BR-17 to BR-20)", () => {
+    const at = (id: string) => result.trace.findIndex((e) => e.nodeId === id);
+    const account = result.trace.find((e) => e.nodeId === "get-account-status");
+    if (at("get-balance") !== -1) {
+      expect(at("get-account-status")).toBeGreaterThan(at("check-currency"));
+      expect(at("get-account-status")).toBeLessThan(at("get-balance"));
+      expect(account?.nodeType === "service" && account.response.status).toBe("OPEN");
+    }
+    if (account?.nodeType !== "service") return;
+    // Whatever the account service returns, the run ends in a business outcome, never a simulation error.
+    expect(result.status).toBe("completed");
+    if (result.status !== "completed") return;
+
+    const status = account.response.status;
+    if (status === "OPEN") {
+      expect(at("get-balance")).not.toBe(-1);
+      return;
+    }
+    const reason = typeof status === "string" && ["CLOSED", "IN_CLOSURE", "SEIZED"].includes(status) ? "account_invalid_status" : "account_status_unknown";
+    expect(result.outcome).toMatchObject({ result: "rejected", reason });
+    expect(result.finalState).toMatchObject({ status: "rejected", reservedAmount: 0, rejectionReason: reason, reviewReason: null });
+    expect(at("get-balance")).toBe(-1);
   });
 
   it("scores fraud risk after the funds check and before compliance, and holds high risk for review (BR-9, BR-10, BR-11)", () => {
