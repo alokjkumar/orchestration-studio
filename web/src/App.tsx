@@ -1,18 +1,21 @@
 import { useReactFlow } from "@xyflow/react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { checkExpectations, simulate } from "../../engine/simulator";
 import { InputsPanel } from "./components/InputsPanel";
 import { MocksPanel } from "./components/MocksPanel";
-import { NodeInspector, OutcomeCard, StateView, TraceList, type RunState } from "./components/ResultPanel";
-import { Legend, WorkflowGraph, type ViewMode } from "./components/WorkflowGraph";
-import { discoverSystems } from "./lib/discovery";
+import { NodeCard, OutcomeBanner, ScenarioDrawer } from "./components/PresenterChrome";
+import { NodeInspector, OutcomeCard, StateView, SubprocessInspector, TraceList, type RunState } from "./components/ResultPanel";
+import { Legend, WorkflowGraph } from "./components/WorkflowGraph";
+import { presentGraph } from "./lib/collapse";
+import { discoverSystems, type Problem } from "./lib/discovery";
 import { mapExecution } from "./lib/execution";
 import { buildGraph } from "./lib/graph";
-import type { Direction } from "./lib/layout";
+import { validatePresentation } from "./lib/presentation";
 import type { Notice } from "./lib/reconcile";
 import { isModified, toEngineScenario, type InputDraft, type MockDraft } from "./lib/runConfig";
 import { findScenario, isCurrent, openSession, syncSession, type Session } from "./lib/session";
 import { rawFilesStore } from "./lib/store";
+import { collapsedSet, currentPrefs, initialViewState, isCollapsed, viewReducer, type Mode } from "./lib/viewState";
 
 type Tab = "trace" | "node" | "state";
 
@@ -20,9 +23,12 @@ interface TimedNotice extends Notice {
   at: string;
 }
 
-function readHash(): { dir: string | null; scenario: string | null } {
-  const [dir, scenario] = window.location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  return { dir: dir || null, scenario: scenario || null };
+/** URL hash: #/<dir>/<scenario>?mode=presenter */
+function readHash(): { dir: string | null; scenario: string | null; mode: Mode } {
+  const [path = "", query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
+  const [dir, scenario] = path.split("/").map(decodeURIComponent);
+  const mode = new URLSearchParams(query).get("mode") === "presenter" ? "presenter" : "workspace";
+  return { dir: dir || null, scenario: scenario || null, mode };
 }
 
 export function App() {
@@ -32,8 +38,16 @@ export function App() {
   const [selectedDir, setSelectedDir] = useState<string | null>(() => readHash().dir);
   const [session, setSession] = useState<Session | null>(null);
   const [notices, setNotices] = useState<TimedNotice[]>([]);
-  const [direction, setDirection] = useState<Direction>("TB");
-  const [viewMode, setViewMode] = useState<ViewMode>("full");
+  const [view, dispatch] = useReducer(viewReducer, undefined, () => initialViewState(readHash().mode));
+  const prefs = currentPrefs(view);
+  const presenter = view.mode === "presenter";
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  /** Counts Expand all / Collapse all, which re-fit the diagram (single toggles keep their place). */
+  const [bulkToggles, setBulkToggles] = useState(0);
+  const bulk = (type: "expandAll" | "collapseAll") => {
+    dispatch({ type });
+    setBulkToggles((n) => n + 1);
+  };
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("trace");
   const [advanced, setAdvanced] = useState(false);
@@ -72,9 +86,9 @@ export function App() {
 
   useEffect(() => {
     if (!session) return;
-    const hash = `#/${encodeURIComponent(session.dir)}${session.scenarioName ? `/${encodeURIComponent(session.scenarioName)}` : ""}`;
+    const hash = `#/${encodeURIComponent(session.dir)}${session.scenarioName ? `/${encodeURIComponent(session.scenarioName)}` : ""}${presenter ? "?mode=presenter" : ""}`;
     if (window.location.hash !== hash) history.replaceState(null, "", hash);
-  }, [session]);
+  }, [session, presenter]);
 
   const run: RunState = useMemo(() => {
     if (!entry) return { kind: "none" };
@@ -94,6 +108,26 @@ export function App() {
   const result = run.kind === "result" ? run.result : null;
   const overlay = useMemo(() => (result ? mapExecution(result) : null), [result]);
   const graph = useMemo(() => (session ? buildGraph(session.system, current && entry ? entry.warnings : []) : null), [session?.system, current, entry]);
+
+  // Presentation metadata, validated against the definition on screen (the last valid
+  // one while the file on disk is broken). Never passed to the engine.
+  const presentation = useMemo(() => {
+    if (!session || !entry || entry.dir !== session.dir) return { subprocesses: [], problems: [] as Problem[] };
+    if (entry.presentationRaw === undefined) return { subprocesses: [], problems: entry.presentationProblems };
+    const v = validatePresentation(session.system, entry.presentationRaw);
+    return { subprocesses: v.subprocesses, problems: v.problems.map((p): Problem => ({ file: "presentation.json", path: p.path, message: p.message })) };
+  }, [session?.system, session?.dir, entry]);
+  const subprocessIds = useMemo(() => presentation.subprocesses.map((s) => s.id), [presentation]);
+  const collapsedKey = [...collapsedSet(prefs.collapse, subprocessIds)].join(",");
+  const presented = useMemo(
+    () => (graph ? presentGraph(graph, presentation.subprocesses, new Set(collapsedKey ? collapsedKey.split(",") : [])) : null),
+    [graph, presentation, collapsedKey],
+  );
+  useEffect(() => {
+    // Only once the definition on screen is current, so a briefly invalid file never
+    // forgets the user's expand/collapse choices.
+    if (current) dispatch({ type: "prune", validIds: subprocessIds });
+  }, [subprocessIds, current]);
   const problems = run.kind === "blocked" ? Object.fromEntries(run.problems.map((p) => [p.where, p.message])) : {};
 
   if (entries.length === 0) {
@@ -131,85 +165,276 @@ export function App() {
     setSelectedNodeId(id);
     if (id) setTab("node");
   };
+  // The node shown as selected in the diagram: a member inside a collapsed subprocess
+  // is shown as its subprocess.
+  const shownSelection = selectedNodeId ? (presented?.ownerOf.get(selectedNodeId) ?? selectedNodeId) : null;
   const focusNode = (id: string) => {
     setSelectedNodeId(id);
-    void fitView({ nodes: [{ id }], maxZoom: 1.1, duration: 300, padding: "30%" });
+    const shown = presented?.ownerOf.get(id) ?? id;
+    void fitView({ nodes: [{ id: shown }], maxZoom: 1.1, duration: 300, padding: "30%" });
   };
   const fitPath = () => {
-    if (!overlay || overlay.pathNodes.size === 0) return;
-    void fitView({ nodes: [...overlay.pathNodes].map((id) => ({ id })), padding: "32px", duration: 300 });
+    if (!overlay || overlay.pathNodes.size === 0 || !presented) return;
+    const ids = new Set([...overlay.pathNodes].map((id) => presented.ownerOf.get(id) ?? id));
+    void fitView({ nodes: [...ids].map((id) => ({ id })), padding: "32px", duration: 300 });
+  };
+  const toggleSubprocess = (id: string) => dispatch({ type: "toggleSubprocess", id });
+  const showMember = (id: string) => {
+    const sp = presentation.subprocesses.find((s) => s.nodes.includes(id));
+    if (sp && isCollapsed(prefs.collapse, sp.id)) toggleSubprocess(sp.id);
+    setSelectedNodeId(id);
+    setTab("node");
   };
 
   const modified = session ? isModified(session.config, session.baseline) : false;
   const system = session?.system;
   const hasPath = !!overlay && overlay.pathNodes.size > 0;
+  const hasSubprocesses = presentation.subprocesses.length > 0;
+  const selectedSubprocess = presentation.subprocesses.find((s) => s.id === selectedNodeId) ?? null;
+  const selectedPresented = presenter && shownSelection ? (presented?.nodes.find((n) => n.id === shownSelection) ?? null) : null;
 
-  return (
-    <div className={`app ${leftOpen ? "" : "app--left-closed"} ${rightOpen ? "" : "app--right-closed"}`}>
-      <header className="topbar">
-        <div className="brand">Orchestration Studio</div>
-        <label className="picker">
-          <span>System</span>
-          <select value={entry?.dir} onChange={(e) => selectSystem(e.target.value)}>
-            {entries.map((e) => (
-              <option key={e.dir} value={e.dir}>
-                {e.system ? e.name : `⚠ ${e.name} (invalid)`}
+  const simulationControls = session && system && (
+    <fieldset disabled={!current} className="plain">
+      <InputsPanel
+        system={system}
+        config={session.config}
+        baseline={session.baseline}
+        advanced={advanced}
+        problems={problems}
+        onChange={setInput}
+        onExtraChange={setExtra}
+      />
+      <MocksPanel system={system} config={session.config} baseline={session.baseline} advanced={advanced} problems={problems} onChange={setMock} />
+    </fieldset>
+  );
+
+  const toolbar = (
+    <div className="toolbar" role="toolbar" aria-label="Diagram controls">
+      {!presenter && (
+        <button className="icon-button" onClick={() => setLeftOpen(!leftOpen)} title="Toggle simulation panel">
+          {leftOpen ? "⟨" : "⟩"}
+        </button>
+      )}
+      <div className="segmented" role="radiogroup" aria-label="Layout">
+        <Seg on={prefs.layout === "flow"} onClick={() => dispatch({ type: "setLayout", layout: "flow" })}>
+          Workflow
+        </Seg>
+        <Seg on={prefs.layout === "swimlanes"} onClick={() => dispatch({ type: "setLayout", layout: "swimlanes" })}>
+          Swimlanes
+        </Seg>
+      </div>
+      <div className="segmented" role="radiogroup" aria-label="Subprocesses" title={hasSubprocesses ? undefined : "This system has no valid subprocesses in presentation.json"}>
+        <Seg on={hasSubprocesses && prefs.collapse.default === "collapsed" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("collapseAll")}>
+          Collapse all
+        </Seg>
+        <Seg on={hasSubprocesses && prefs.collapse.default === "expanded" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("expandAll")}>
+          Expand all
+        </Seg>
+      </div>
+      <div className="segmented" role="radiogroup" aria-label="View">
+        <Seg on={!prefs.pathOnly} onClick={() => dispatch({ type: "setPathOnly", pathOnly: false })}>
+          Full workflow
+        </Seg>
+        <Seg on={prefs.pathOnly} disabled={!hasPath} onClick={() => dispatch({ type: "setPathOnly", pathOnly: true })}>
+          Executed path only
+        </Seg>
+      </div>
+      <div className="segmented" role="radiogroup" aria-label="Layout direction">
+        <Seg on={prefs.direction === "TB"} onClick={() => dispatch({ type: "setDirection", direction: "TB" })}>
+          Vertical
+        </Seg>
+        <Seg on={prefs.direction === "LR"} onClick={() => dispatch({ type: "setDirection", direction: "LR" })}>
+          Horizontal
+        </Seg>
+      </div>
+      <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
+        Fit
+      </button>
+      {!presenter && (
+        <button className="button button--small" onClick={fitPath} disabled={!hasPath || prefs.pathOnly}>
+          Fit executed path
+        </button>
+      )}
+      <span className="toolbar__spacer" />
+      {presenter && (
+        <>
+          <label className="toggle" title="Show step numbers and technical detail on the diagram">
+            <input type="checkbox" checked={prefs.details} onChange={(e) => dispatch({ type: "setDetails", details: e.target.checked })} /> Show details
+          </label>
+          <button className={`button button--small ${drawerOpen ? "is-active" : ""}`} onClick={() => setDrawerOpen(!drawerOpen)} aria-expanded={drawerOpen}>
+            ⚙ Adjust scenario
+          </button>
+        </>
+      )}
+      {!presenter && (
+        <button className="icon-button" onClick={() => setRightOpen(!rightOpen)} title="Toggle results panel">
+          {rightOpen ? "⟩" : "⟨"}
+        </button>
+      )}
+    </div>
+  );
+
+  const presentationNotice = presentation.problems.length > 0 && (
+    <details className="presentation-banner" role="alert">
+      <summary>
+        ⚠ <code>presentation.json</code>: {presentation.problems.some((p) => !p.path.startsWith("subprocesses[")) ? "file has errors; showing the full workflow without subprocesses" : `${new Set(presentation.problems.map((p) => p.path.split(".")[0])).size} subprocess(es) can't be shown and are drawn as ordinary steps`}
+      </summary>
+      <ul className="problems">
+        {presentation.problems.map((p, i) => (
+          <li key={i}>
+            <code>{p.path}</code> {p.message}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+  const diagram = graph && presented && (
+    <WorkflowGraph
+      graph={presented}
+      baseGraph={graph}
+      overlay={current ? overlay : null}
+      direction={prefs.direction}
+      layout={prefs.layout}
+      pathOnly={prefs.pathOnly}
+      presenter={presenter}
+      details={prefs.details}
+      selectedNodeId={shownSelection}
+      onSelectNode={selectNode}
+      onToggleSubprocess={toggleSubprocess}
+      fitKey={`${session?.dir}:${view.mode}:${bulkToggles}`}
+      stale={!current}
+    />
+  );
+
+  const topbar = (
+    <header className="topbar">
+      <div className="brand">Orchestration Studio</div>
+      <label className="picker">
+        <span>System</span>
+        <select value={entry?.dir} onChange={(e) => selectSystem(e.target.value)}>
+          {entries.map((e) => (
+            <option key={e.dir} value={e.dir}>
+              {e.system ? e.name : `⚠ ${e.name} (invalid)`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="picker">
+        <span>Scenario</span>
+        <select value={session?.scenarioName ?? ""} onChange={(e) => selectScenario(e.target.value)} disabled={!current || entry!.scenarios.length === 0}>
+          {current && entry!.scenarios.length === 0 && <option value="">No scenarios (system defaults)</option>}
+          {/* While the definition is invalid, keep showing the scenario being worked on. */}
+          {!current && <option value={session?.scenarioName ?? ""}>{session?.scenarioName ?? "—"}</option>}
+          {current &&
+            entry!.scenarios.map((s) => (
+              <option key={s.name} value={s.name} title={s.description}>
+                {s.name}
               </option>
             ))}
-          </select>
-        </label>
-        <label className="picker">
-          <span>Scenario</span>
-          <select value={session?.scenarioName ?? ""} onChange={(e) => selectScenario(e.target.value)} disabled={!current || entry!.scenarios.length === 0}>
-            {current && entry!.scenarios.length === 0 && <option value="">No scenarios (system defaults)</option>}
-            {/* While the definition is invalid, keep showing the scenario being worked on. */}
-            {!current && <option value={session?.scenarioName ?? ""}>{session?.scenarioName ?? "—"}</option>}
-            {current &&
-              entry!.scenarios.map((s) => (
-                <option key={s.name} value={s.name} title={s.description}>
-                  {s.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        {modified && (
-          <span className="modified">
-            <span className="badge badge--edited">Modified</span>
-            <button className="button button--small" onClick={reset} disabled={!current}>
-              Reset to scenario
-            </button>
-          </span>
-        )}
-        <div className="status">
-          {entry?.system ? (
+        </select>
+      </label>
+      {modified && !presenter && (
+        <span className="modified">
+          <span className="badge badge--edited">Modified</span>
+          <button className="button button--small" onClick={reset} disabled={!current}>
+            Reset to scenario
+          </button>
+        </span>
+      )}
+      <div className="status">
+        {!presenter &&
+          (entry?.system ? (
             <span className="status__ok">
               ● Valid · {entry.system.nodes.length} nodes · {entry.system.components.length} components
               {entry.warnings.length > 0 && <span className="status__warn"> · ⚠ {entry.warnings.length} warning(s)</span>}
             </span>
           ) : (
             <span className="status__bad">● Definition has errors</span>
-          )}
+          ))}
+      </div>
+      <div className="segmented segmented--mode" role="radiogroup" aria-label="Mode">
+        <Seg on={!presenter} onClick={() => dispatch({ type: "setMode", mode: "workspace" })}>
+          Workspace
+        </Seg>
+        <Seg on={presenter} onClick={() => dispatch({ type: "setMode", mode: "presenter" })}>
+          Presenter
+        </Seg>
+      </div>
+    </header>
+  );
+
+  const noticeList = notices.length > 0 && (
+    <div className={`notices ${notices.some((n) => n.kind === "discarded") ? "notices--warn" : ""}`} role="status">
+      <div className="notices__title">Definition updated · {notices[0]!.at}</div>
+      <ul>
+        {notices.map((n, i) => (
+          <li key={i} className={`notice notice--${n.kind}`}>
+            {n.kind === "discarded" ? "⚠ " : ""}
+            {n.message}
+          </li>
+        ))}
+      </ul>
+      <button className="link notices__close" onClick={() => setNotices([])} aria-label="Dismiss">
+        dismiss
+      </button>
+    </div>
+  );
+
+  const staleBanner = entry && !entry.system && (
+    <div className="stale-banner" role="alert">
+      <strong>Out of date:</strong> <code>systems/{entry.dir}/system.json</code> currently has errors.{" "}
+      {graph ? "Showing the last valid version; simulation is paused." : "Nothing to show until it is valid."}
+    </div>
+  );
+
+  const emptyGraph = !graph && (
+    <div className="graph graph--empty">
+      {entry?.systemProblems.map((p, i) => (
+        <div key={i}>
+          <code>{p.path}</code> {p.message}
         </div>
-      </header>
+      ))}
+    </div>
+  );
+
+  if (presenter) {
+    return (
+      <div className="app app--presenter">
+        {topbar}
+        <div className="presenter-banner-row">
+          <OutcomeBanner run={run} scenario={scenario} modified={modified} onReset={reset} canReset={current} />
+          {scenario?.description && current && <div className="presenter-scenario">{scenario.description}</div>}
+        </div>
+        {noticeList}
+        <main className="canvas" aria-label="Workflow diagram">
+          {toolbar}
+          {staleBanner}
+          {presentationNotice}
+          <div className="canvas__body">
+            {diagram}
+            {emptyGraph}
+            {selectedPresented && <NodeCard node={selectedPresented} onClose={() => setSelectedNodeId(null)} onExpand={toggleSubprocess} />}
+            <ScenarioDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+              <label className="toggle drawer__advanced">
+                <input type="checkbox" checked={advanced} onChange={(e) => setAdvanced(e.target.checked)} /> Advanced options
+              </label>
+              {simulationControls}
+            </ScenarioDrawer>
+          </div>
+          {graph && <Legend components={graph.components} presenter swimlanes={prefs.layout === "swimlanes"} hasSubprocesses={hasSubprocesses} />}
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`app ${leftOpen ? "" : "app--left-closed"} ${rightOpen ? "" : "app--right-closed"}`}>
+      {topbar}
 
       {scenario?.description && current && <div className="scenario-description">{scenario.description}</div>}
 
-      {notices.length > 0 && (
-        <div className={`notices ${notices.some((n) => n.kind === "discarded") ? "notices--warn" : ""}`} role="status">
-          <div className="notices__title">Definition updated · {notices[0]!.at}</div>
-          <ul>
-            {notices.map((n, i) => (
-              <li key={i} className={`notice notice--${n.kind}`}>
-                {n.kind === "discarded" ? "⚠ " : ""}
-                {n.message}
-              </li>
-            ))}
-          </ul>
-          <button className="link notices__close" onClick={() => setNotices([])} aria-label="Dismiss">
-            dismiss
-          </button>
-        </div>
-      )}
+      {noticeList}
 
       <aside className="panel panel--left" aria-label="Simulation controls">
         <div className="panel__header">
@@ -231,89 +456,18 @@ export function App() {
             </div>
           </div>
         )}
-        {session && system && (
-          <fieldset disabled={!current} className="plain">
-            <InputsPanel
-              system={system}
-              config={session.config}
-              baseline={session.baseline}
-              advanced={advanced}
-              problems={problems}
-              onChange={setInput}
-              onExtraChange={setExtra}
-            />
-            <MocksPanel system={system} config={session.config} baseline={session.baseline} advanced={advanced} problems={problems} onChange={setMock} />
-          </fieldset>
-        )}
+        {simulationControls}
       </aside>
 
       <main className="canvas" aria-label="Workflow diagram">
-        <div className="toolbar" role="toolbar" aria-label="Diagram controls">
-          <button className="icon-button" onClick={() => setLeftOpen(!leftOpen)} title="Toggle simulation panel">
-            {leftOpen ? "⟨" : "⟩"}
-          </button>
-          <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
-            Fit workflow
-          </button>
-          <button className="button button--small" onClick={fitPath} disabled={!hasPath || viewMode === "path"}>
-            Fit executed path
-          </button>
-          <div className="segmented" role="radiogroup" aria-label="View">
-            <button role="radio" aria-checked={viewMode === "full"} className={viewMode === "full" ? "is-active" : ""} onClick={() => setViewMode("full")}>
-              Full workflow
-            </button>
-            <button
-              role="radio"
-              aria-checked={viewMode === "path"}
-              className={viewMode === "path" ? "is-active" : ""}
-              onClick={() => setViewMode("path")}
-              disabled={!hasPath}
-            >
-              Executed path only
-            </button>
-          </div>
-          <div className="segmented" role="radiogroup" aria-label="Layout direction">
-            <button role="radio" aria-checked={direction === "TB"} className={direction === "TB" ? "is-active" : ""} onClick={() => setDirection("TB")}>
-              Vertical
-            </button>
-            <button role="radio" aria-checked={direction === "LR"} className={direction === "LR" ? "is-active" : ""} onClick={() => setDirection("LR")}>
-              Horizontal
-            </button>
-          </div>
-          <span className="toolbar__spacer" />
-          <button className="icon-button" onClick={() => setRightOpen(!rightOpen)} title="Toggle results panel">
-            {rightOpen ? "⟩" : "⟨"}
-          </button>
+        {toolbar}
+        {staleBanner}
+        {presentationNotice}
+        <div className="canvas__body">
+          {diagram}
+          {emptyGraph}
         </div>
-
-        {entry && !entry.system && (
-          <div className="stale-banner" role="alert">
-            <strong>Out of date:</strong> <code>systems/{entry.dir}/system.json</code> currently has errors.{" "}
-            {graph ? "Showing the last valid version; simulation is paused." : "Nothing to show until it is valid."}
-          </div>
-        )}
-
-        {graph ? (
-          <WorkflowGraph
-            graph={graph}
-            overlay={current ? overlay : null}
-            direction={direction}
-            viewMode={viewMode}
-            selectedNodeId={selectedNodeId}
-            onSelectNode={selectNode}
-            fitKey={`${session?.dir}:${graph.nodes.length}`}
-            stale={!current}
-          />
-        ) : (
-          <div className="graph graph--empty">
-            {entry?.systemProblems.map((p, i) => (
-              <div key={i}>
-                <code>{p.path}</code> {p.message}
-              </div>
-            ))}
-          </div>
-        )}
-        {graph && <Legend components={graph.components} />}
+        {graph && <Legend components={graph.components} presenter={false} swimlanes={prefs.layout === "swimlanes"} hasSubprocesses={hasSubprocesses} />}
       </main>
 
       <aside className="panel panel--right" aria-label="Execution details">
@@ -323,16 +477,37 @@ export function App() {
         <div className="tabs" role="tablist">
           {(["trace", "node", "state"] as const).map((t) => (
             <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "is-active" : ""} onClick={() => setTab(t)}>
-              {t === "trace" ? "Trace" : t === "node" ? "Node" : "State"}
+              {t === "trace" ? "Trace" : t === "node" ? (selectedSubprocess ? "Subprocess" : "Node") : "State"}
             </button>
           ))}
         </div>
         <div className="panel-section panel-section--scroll">
           {tab === "trace" && (result && system ? <TraceList system={system} result={result} selectedNodeId={selectedNodeId} onSelect={focusNode} /> : <p className="muted">No current simulation.</p>)}
-          {tab === "node" && system && <NodeInspector system={system} nodeId={selectedNodeId} result={current ? result : null} />}
+          {tab === "node" &&
+            system &&
+            (selectedSubprocess ? (
+              <SubprocessInspector
+                subprocess={selectedSubprocess}
+                system={system}
+                result={current ? result : null}
+                collapsed={isCollapsed(prefs.collapse, selectedSubprocess.id)}
+                onSelectMember={showMember}
+                onToggle={toggleSubprocess}
+              />
+            ) : (
+              <NodeInspector system={system} nodeId={selectedNodeId} result={current ? result : null} />
+            ))}
           {tab === "state" && (result && system ? <StateView system={system} result={result} /> : <p className="muted">No current simulation.</p>)}
         </div>
       </aside>
     </div>
+  );
+}
+
+function Seg({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button role="radio" aria-checked={on} className={on ? "is-active" : ""} disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
   );
 }

@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-Orchestration Studio lets Platform PMs describe system changes in natural language. Claude turns those descriptions into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. The engine is complete (Phase 1). **Phase 3 milestone 1** added a browser **workflow interface** (`web/`) that draws each system as a diagram and runs the engine live in the browser. The README is the authoritative reference for the schema, scenarios and results.
+Orchestration Studio lets Platform PMs describe system changes in natural language. Claude turns those descriptions into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. The engine is complete (Phase 1). **Phase 3 milestone 1** added a browser **workflow interface** (`web/`) that draws each system as a diagram and runs the engine live in the browser. **Milestone 2** added Workspace/Presenter modes, collapsible business-level **subprocesses** (optional `presentation.json`) and **component swimlanes**. The README is the authoritative reference for the schema, scenarios and results.
 
 ## Commands
 
@@ -18,7 +18,7 @@ npm run build            # static build of the interface into web/dist
 
 Run `npm test`, `npm run typecheck` and `npm run simulate` before reporting work as done. Also run `npm run build` if `web/` changed.
 
-**Edits to `systems/` show up live** in a running `npm run dev`: no restart and no frontend change. That includes new system directories, new inputs, operations, components and scenarios. A PM can watch the diagram and results update as you edit a definition, so keep each file write valid JSON where practical. A briefly invalid file is shown as "out of date" rather than breaking the app.
+**Edits to `systems/` show up live** in a running `npm run dev`: no restart and no frontend change. That includes new system directories, new inputs, operations, components, scenarios and `presentation.json` groupings. A PM can watch the diagram and results update as you edit a definition, so keep each file write valid JSON where practical. A briefly invalid file is shown as "out of date" rather than breaking the app.
 
 ## Architecture
 
@@ -30,15 +30,17 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `ACTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation and produces unreachable-node warnings.
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
 - `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`.
-- `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
+- `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `presentation.json` (business-level subprocess groupings, display only) and `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
 - `scripts/simulate.ts` is the CLI. It is the only non-test code that does file I/O.
 - `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `checkExpectations` and `nodeTransitions` from the engine and only maps their output to the screen.
   - `web/src/lib/` holds pure, unit-tested modules:
     - `discovery` turns raw files into system entries;
     - `graph` and `layout` build the diagram;
     - `execution` maps a trace to nodes and edges;
-    - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes.
-  - `web/src/lib/sources.ts` is the only Vite-specific code: it loads `systems/*/{system,scenarios}.json` as raw text through `import.meta.glob`. `web/vite.config.ts` adds `systems/` to the dev server's watcher.
+    - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes;
+    - `presentation` validates `presentation.json` against the definition; `collapse` turns the graph into its presented form (collapsed subprocesses, merged exits) and lifts the execution overlay onto it; `swimlanes` places nodes by owning component and service calls as stubs in the target's lane;
+    - `viewState` holds per-mode view preferences (never simulation state).
+  - `web/src/lib/sources.ts` is the only Vite-specific code: it loads `systems/*/{system,scenarios,presentation}.json` as raw text through `import.meta.glob`. `web/vite.config.ts` adds `systems/` to the dev server's watcher.
 - `tests/` holds two kinds of tests that must stay separate (see "Testing").
 
 ## Hard constraints
@@ -54,7 +56,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - **Out of scope:**
   - backend or server, database, external integrations, real money, embedded AI;
   - async processing, retries, parallel execution, real-time simulation;
-  - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits.
+  - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits, nested or overlapping subprocesses.
 
   Flag requests that need these instead of building them.
 - **Minimal dependencies:** the engine's runtime dependency is `zod` only. The interface adds `react`, `react-dom`, `@xyflow/react` and `@dagrejs/dagre` (plus `vite` and `@vitejs/plugin-react` for development). Ask before adding a dependency.
@@ -70,13 +72,13 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 3. Offer a definition-only workaround if one exists (for example: chained decisions instead of `and`).
 4. Ask for authorisation.
 
-Changes to `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to framework tests, `tests/fixtures/`, `tests/helpers.ts`, `tests/system-helpers.ts`, `tests/boundaries.test.ts`, `tests/systems.test.ts`, `scripts/`, `web/` or project configuration do.
+Changes to `systems/*/presentation.json`, `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to framework tests, `tests/fixtures/`, `tests/helpers.ts`, `tests/system-helpers.ts`, `tests/boundaries.test.ts`, `tests/systems.test.ts`, `scripts/`, `web/` or project configuration do.
 
 ## Changing a system's behaviour (the usual task)
 
 1. Read `systems/<name>/requirements.md` and `system.json`. Run `npm run simulate -- --list` to see the existing scenarios.
 2. Edit `system.json`.
-3. Update `requirements.md` so the business rules match.
+3. Update `requirements.md` so the business rules match. If the system has a `presentation.json`, keep its groupings in step (new nodes join their business step; renamed or removed nodes are updated). See "Presentation metadata".
 4. Add or update scenarios in `scenarios.json`.
    - Set `expect.outcome` (or `expect.error`) and `expect.state`.
    - Use `visited`/`notVisited` to pin down the path.
@@ -106,6 +108,35 @@ The full reference with an example of every node type is in the README. The rule
 - **Cycles** are allowed, and `maxSteps` bounds them.
 - **Service failures are data.** Model unavailability, timeouts and bad responses as response values (e.g. `status`) and branch to a business outcome. Never rely on an engine error (`status: "error"`) to represent a service failure. Mocks replace the whole default response, so a field may be absent or of the wrong type. Guard such fields with `hasType` before comparing them (see "Modelling service failures" in the README).
 
+## Presentation metadata (`presentation.json`)
+
+Optional, per system: `systems/<name>/presentation.json` groups executable nodes into business-level **subprocesses** that the interface can collapse. It is **display only**: the engine never reads it, `system.json` is never changed for it, and it must never be used to express behaviour. Full schema and rules: README, "Presentation metadata".
+
+```json
+{ "subprocesses": [ { "id": "verify-account", "label": "Verify account", "description": "…",
+    "nodes": ["get-account-status", "…"], "exits": [ { "to": "rejected", "label": "Account not open" } ] } ] }
+```
+
+**Rules** (checked by `web/src/lib/presentation.ts`; a violating subprocess is shown uncollapsed with a warning):
+- `id` is unique and is **not** a node id (so `check-funds` can't name a group containing node `check-funds`).
+- At least 2 distinct, existing nodes. No `trigger` or `outcome` nodes.
+- Non-overlapping: a node belongs to at most one subprocess. No nesting.
+- All members have the same `component`.
+- **Single entry:** every transition from outside the group lands on one member. **Connected:** every member is reachable from that entry inside the group. At least one exit.
+- `exits[].to` must be a non-member that some member transitions to. Labels are optional. Write them as the exit's business meaning (e.g. "Insufficient funds" for the exit to `rejected`). The interface never generates a label, so an exit without one is unlabelled.
+
+**Grouping for business intent.**
+- Group by business step ("Verify account", "Assess fraud risk"), not by node type ("all decisions").
+- A step's failure handling usually belongs to it: a `stateUpdate` such as `reject-…` / `hold-for-…` reached only from that step can go inside it.
+- A node entered from two different steps (e.g. a shared `send-email` reached both from the SMS fallback and from "Recipient opted into email?") must start its own group or stay standalone. Putting the two entry points in one group breaks the single-entry rule.
+- Keep genuine business branch points ("SMS requested?") standalone, so the collapsed diagram still shows the decision.
+
+**Keeping it in step with `system.json`.**
+- When you add a node inside a business step, add it to that step's `nodes`.
+- When you rename or remove a node, update or remove its references (including `exits[].to`).
+- `npm test` fails (`systems.smoke.test.ts`, "has no presentation problems") when a definition edit breaks a grouping.
+- PM requests like "group the account checks as KYC", "split fraud into scoring and review" or "label the exit to rejected 'Insufficient funds'" are met by editing `presentation.json` only. No scenario or requirements change is needed, because behaviour does not change.
+
 ## Testing
 
 There are two kinds of test. Keep them apart.
@@ -123,7 +154,7 @@ There are two kinds of test. Keep them apart.
 - **When a framework test fails after a `systems/` edit**, that is a boundary leak, not a reason to change the assertion. Report it.
 - **Interface tests** are in `web/src/lib/*.test.ts` and run in Node (no DOM).
   - Most use the frozen `tests/fixtures/reference-flow.json` or inline systems, via `web/src/lib/test-fixtures.ts`.
-  - The exception is `systems.smoke.test.ts`. It is generic over every directory in `systems/` and checks that each system's graph builds and every scenario's trace maps onto it. It makes no system-specific assertions, so a new system is covered automatically. If it fails after a `systems/` edit, the definition likely has a problem the interface can't draw. Report it rather than editing the test.
+  - The exception is `systems.smoke.test.ts`. It is generic over every directory in `systems/` and checks that each system's graph builds and every scenario's trace maps onto it. It also checks that `presentation.json` has no problems, cannot change any simulation result, and that every trace maps onto the collapsed and expanded presentations in both layouts. It makes no system-specific assertions, so a new system is covered automatically. If it fails after a `systems/` edit, the definition likely has a problem the interface can't draw. Report it rather than editing the test.
 
 ## Extending the engine (only with explicit authorisation)
 

@@ -51,3 +51,29 @@ export function sameTargetSystem(): any {
     ],
   };
 }
+
+/** Inline subprocess metadata for the frozen reference flow (valid under every rule). */
+export function referencePresentation(): any {
+  return {
+    subprocesses: [
+      {
+        id: "validate",
+        label: "Validate request",
+        nodes: ["check-amount", "check-currency", "reject-invalid-amount", "reject-unsupported-currency"],
+        exits: [{ to: "rejected", label: "Invalid request" }],
+      },
+      { id: "funds", label: "Confirm funds", nodes: ["get-balance", "record-balance", "check-funds", "reject-insufficient-funds"] },
+      {
+        id: "compliance",
+        label: "Screen for compliance",
+        nodes: ["screen-compliance", "check-compliance-timeout", "check-compliance-passed", "reject-compliance-timeout", "reject-compliance-failed"],
+        exits: [{ to: "rejected", label: "Compliance failed" }],
+      },
+      {
+        id: "settle",
+        label: "Reserve funds",
+        nodes: ["reserve-funds", "check-reservation", "calculate-remaining-balance", "mark-accepted", "reject-ledger-failure"],
+      },
+    ],
+  };
+}
