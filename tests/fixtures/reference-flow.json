@@ -1,0 +1,372 @@
+{
+  "id": "framework-reference-flow",
+  "name": "Framework reference flow",
+  "description": "FROZEN TEST FIXTURE for engine and validation tests. It exercises every node type, operator family, action, mock override and reference scope. It is not a business system: do not edit it to reflect business changes (those belong in systems/). Changing it means changing framework test inputs, which needs authorisation.",
+  "maxSteps": 50,
+  "components": [
+    {
+      "id": "transaction-service",
+      "label": "Transaction Service",
+      "description": "Orchestrates the transaction and owns its status."
+    },
+    {
+      "id": "ledger",
+      "label": "Ledger",
+      "description": "Holds account balances and fund reservations."
+    },
+    {
+      "id": "compliance",
+      "label": "Compliance Screening",
+      "description": "Screens transactions against compliance rules."
+    }
+  ],
+  "operations": [
+    {
+      "id": "getBalance",
+      "component": "ledger",
+      "label": "Get available balance",
+      "description": "Returns the available balance in minor units.",
+      "response": {
+        "availableBalance": 10000
+      }
+    },
+    {
+      "id": "screenTransaction",
+      "component": "compliance",
+      "label": "Screen transaction",
+      "description": "Returns status \"passed\", \"failed\" or \"timeout\".",
+      "response": {
+        "status": "passed"
+      }
+    },
+    {
+      "id": "reserveFunds",
+      "component": "ledger",
+      "label": "Reserve funds",
+      "description": "Returns status \"reserved\" or \"failed\".",
+      "response": {
+        "status": "reserved",
+        "reservationId": "res-0001"
+      }
+    }
+  ],
+  "input": {
+    "amount": {
+      "type": "integer",
+      "label": "Amount (minor units)",
+      "description": "Transaction amount in integer minor currency units, e.g. 2500 = 25.00.",
+      "default": 2500
+    },
+    "currency": {
+      "type": "string",
+      "label": "Currency",
+      "description": "ISO 4217 currency code.",
+      "default": "GBP"
+    },
+    "accountId": {
+      "type": "string",
+      "label": "Account ID",
+      "description": "Account to debit.",
+      "default": "acc-001"
+    }
+  },
+  "initialState": {
+    "status": "received",
+    "availableBalance": 0,
+    "reservedAmount": 0,
+    "rejectionReason": null
+  },
+  "nodes": [
+    {
+      "id": "receive-transaction",
+      "type": "trigger",
+      "label": "Receive transaction",
+      "component": "transaction-service",
+      "next": "check-amount"
+    },
+    {
+      "id": "check-amount",
+      "type": "decision",
+      "label": "Amount is positive?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "input.amount"
+        },
+        "op": "gt",
+        "right": {
+          "value": 0
+        }
+      },
+      "onTrue": "check-currency",
+      "onFalse": "reject-invalid-amount"
+    },
+    {
+      "id": "check-currency",
+      "type": "decision",
+      "label": "Currency supported?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "input.currency"
+        },
+        "op": "in",
+        "right": {
+          "value": [
+            "GBP",
+            "EUR",
+            "USD"
+          ]
+        }
+      },
+      "onTrue": "get-balance",
+      "onFalse": "reject-unsupported-currency"
+    },
+    {
+      "id": "get-balance",
+      "type": "service",
+      "label": "Retrieve available balance",
+      "component": "transaction-service",
+      "target": "ledger",
+      "operation": "getBalance",
+      "next": "record-balance"
+    },
+    {
+      "id": "record-balance",
+      "type": "stateUpdate",
+      "label": "Record available balance",
+      "component": "transaction-service",
+      "set": {
+        "availableBalance": {
+          "ref": "responses.getBalance.availableBalance"
+        }
+      },
+      "next": "check-funds"
+    },
+    {
+      "id": "check-funds",
+      "type": "decision",
+      "label": "Sufficient funds?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "state.availableBalance"
+        },
+        "op": "gte",
+        "right": {
+          "ref": "input.amount"
+        }
+      },
+      "onTrue": "screen-compliance",
+      "onFalse": "reject-insufficient-funds"
+    },
+    {
+      "id": "screen-compliance",
+      "type": "service",
+      "label": "Call compliance screening",
+      "component": "transaction-service",
+      "target": "compliance",
+      "operation": "screenTransaction",
+      "next": "check-compliance-timeout"
+    },
+    {
+      "id": "check-compliance-timeout",
+      "type": "decision",
+      "label": "Compliance timed out?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "responses.screenTransaction.status"
+        },
+        "op": "eq",
+        "right": {
+          "value": "timeout"
+        }
+      },
+      "onTrue": "reject-compliance-timeout",
+      "onFalse": "check-compliance-passed"
+    },
+    {
+      "id": "check-compliance-passed",
+      "type": "decision",
+      "label": "Compliance passed?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "responses.screenTransaction.status"
+        },
+        "op": "eq",
+        "right": {
+          "value": "passed"
+        }
+      },
+      "onTrue": "reserve-funds",
+      "onFalse": "reject-compliance-failed"
+    },
+    {
+      "id": "reserve-funds",
+      "type": "service",
+      "label": "Reserve funds on ledger",
+      "component": "transaction-service",
+      "target": "ledger",
+      "operation": "reserveFunds",
+      "next": "check-reservation"
+    },
+    {
+      "id": "check-reservation",
+      "type": "decision",
+      "label": "Reservation succeeded?",
+      "component": "transaction-service",
+      "condition": {
+        "left": {
+          "ref": "responses.reserveFunds.status"
+        },
+        "op": "eq",
+        "right": {
+          "value": "reserved"
+        }
+      },
+      "onTrue": "calculate-remaining-balance",
+      "onFalse": "reject-ledger-failure"
+    },
+    {
+      "id": "calculate-remaining-balance",
+      "type": "action",
+      "label": "Calculate remaining balance",
+      "component": "transaction-service",
+      "action": "subtract",
+      "args": [
+        {
+          "ref": "state.availableBalance"
+        },
+        {
+          "ref": "input.amount"
+        }
+      ],
+      "assignTo": "availableBalance",
+      "next": "mark-accepted"
+    },
+    {
+      "id": "mark-accepted",
+      "type": "stateUpdate",
+      "label": "Mark funds reserved",
+      "component": "transaction-service",
+      "set": {
+        "reservedAmount": {
+          "ref": "input.amount"
+        },
+        "status": {
+          "value": "accepted"
+        }
+      },
+      "next": "accepted"
+    },
+    {
+      "id": "accepted",
+      "type": "outcome",
+      "label": "Transaction accepted",
+      "component": "transaction-service",
+      "result": "accepted"
+    },
+    {
+      "id": "reject-invalid-amount",
+      "type": "stateUpdate",
+      "label": "Reject: invalid amount",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "invalid_amount"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-unsupported-currency",
+      "type": "stateUpdate",
+      "label": "Reject: unsupported currency",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "unsupported_currency"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-insufficient-funds",
+      "type": "stateUpdate",
+      "label": "Reject: insufficient funds",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "insufficient_funds"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-compliance-failed",
+      "type": "stateUpdate",
+      "label": "Reject: compliance failed",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "compliance_failed"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-compliance-timeout",
+      "type": "stateUpdate",
+      "label": "Reject: compliance timeout",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "compliance_timeout"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "reject-ledger-failure",
+      "type": "stateUpdate",
+      "label": "Reject: ledger failure",
+      "component": "transaction-service",
+      "set": {
+        "status": {
+          "value": "rejected"
+        },
+        "rejectionReason": {
+          "value": "ledger_failure"
+        }
+      },
+      "next": "rejected"
+    },
+    {
+      "id": "rejected",
+      "type": "outcome",
+      "label": "Transaction rejected",
+      "component": "transaction-service",
+      "result": "rejected",
+      "reason": {
+        "ref": "state.rejectionReason"
+      }
+    }
+  ]
+}

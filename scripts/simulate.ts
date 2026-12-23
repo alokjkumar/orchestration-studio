@@ -129,6 +129,11 @@ function printEntry(entry: TraceEntry): void {
 }
 
 function operand(o: Operand): string {
+  if (o.type !== undefined) {
+    // Left operand of "hasType": show the actual type, and the value when there is one.
+    const shown = o.type === "missing" || o.type === "object" || o.type === "array" ? o.type : `${fmt(o.value)}: ${o.type}`;
+    return `${o.ref} (${shown})`;
+  }
   return o.ref ? `${o.ref} (${fmt(o.value)})` : fmt(o.value);
 }
 

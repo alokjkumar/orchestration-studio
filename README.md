@@ -19,9 +19,9 @@ npm ci          # installs exact versions from package-lock.json
 ```sh
 npm test                                          # run all automated tests
 npm run typecheck                                 # TypeScript type checking
-npm run simulate -- --list                        # list scenarios of the example system
-npm run simulate -- successful-transaction        # run a scenario and print its trace
-npm run simulate -- compliance-timeout --json     # print the raw result as JSON
+npm run simulate -- --list                        # list scenarios of the default system
+npm run simulate -- <scenario>                    # run a scenario and print its trace
+npm run simulate -- <scenario> --json             # print the raw result as JSON
 npm run simulate -- <scenario> --system <dir>     # use another system directory
 ```
 
@@ -30,28 +30,34 @@ A system directory contains `system.json` and `scenarios.json`. The CLI exits wi
 - `1` if it does not
 - `2` for usage, file or validation errors
 
-Example output (abridged):
+The default system is `systems/transaction-processing`. The printed report has the following shape (abridged, with placeholders):
 
 ```
 Execution trace
-   6. decision    Sufficient funds?  [Transaction Service]
-        state.availableBalance (10000) gte input.amount (2500) → true
-        onTrue → screen-compliance
-   7. service     Call compliance screening  [Transaction Service]
-        call Compliance Screening.screenTransaction → {"status":"timeout"} (scenario mock)
-        next → check-compliance-timeout
+   <step>. <nodeType>  <label>  [<owning component>]
+        <what the node did: resolved condition, service call and response, state change, ...>
+        <via> → <next node id>
    ...
-Outcome:   REJECTED (reason: compliance_timeout) after 10 steps
-Final state: status="rejected" availableBalance=10000 reservedAmount=0 rejectionReason="compliance_timeout"
+State changes
+  step <n>  <node id>  <key>: <before> → <after>
+
+Outcome:   <RESULT> (reason: <reason>) after <n> steps
+Final state: <key>=<value> ...
+Expectation: met | not met (with each unmet expectation listed)
 ```
+
+For the current behaviour of a system, read its `requirements.md` or run its scenarios. This README describes only the format.
 
 ### Using the engine from code
 
 ```ts
 import { simulate, checkExpectations } from "./engine/simulator";
 
-const result = simulate(systemJson, { input: { amount: 2500 }, mocks: { screenTransaction: { status: "timeout" } } });
+// input: values for declared input fields (others use defaults)
+// mocks: per-operation response overrides for this run only
+const result = simulate(systemJson, { input: { amount: 2500 }, mocks: { getBalance: { availableBalance: 1000 } } });
 if (result.status === "completed") console.log(result.outcome.result, result.outcome.reason);
+const failures = checkExpectations(result, scenario.expect); // [] when every expectation is met
 ```
 
 ## Project structure
@@ -66,13 +72,20 @@ systems/
     system.json    example system definition
     scenarios.json example scenarios with expectations
     requirements.md business rules in plain language
-tests/             Vitest suites (scenarios, validation, engine)
+    transaction-processing.test.ts  business invariants of this system (optional; travels with the directory)
+tests/
+  engine.test.ts, validation.test.ts   framework tests: inline systems and frozen fixtures only
+  fixtures/                            frozen definitions used by framework tests (never edited for business changes)
+  systems.test.ts                      runs every scenario of every system in systems/
+  boundaries.test.ts                   enforces that framework tests never read systems/
 scripts/simulate.ts CLI
 ```
 
 ---
 
 ## System definition reference
+
+Snippets in the reference sections are illustrative excerpts written in the style of the example system. They show syntax, not the current business behaviour of any system.
 
 ```jsonc
 {
@@ -206,6 +219,20 @@ A result outside the safe-integer range fails with `UNSAFE_ARITHMETIC`.
   "result": "rejected", "reason": { "ref": "state.rejectionReason" } }
 ```
 
+### Modelling service failures
+
+A failure of a mocked service (unavailable, timed out, bad data) is **business data, not an engine error**. Model it as a response value, for example `{ "status": "unavailable" }`, and branch on it with decisions. The run then completes with whatever outcome the definition chooses, and scenarios assert it with `expect.outcome`.
+
+A result with `status: "error"` means the engine could not execute the definition. See the error codes under "Simulation result reference". It never represents a business outcome.
+
+Because mocks replace the default response entirely, a response may lack a field or carry a value of the wrong type. Reading an absent field is normally an `INVALID_REFERENCE` error, and `gt`/`gte`/`lt`/`lte` on a non-number is a `TYPE_MISMATCH` error. To turn bad data into a business outcome, check its shape first with `hasType`, then compare:
+
+```json
+{ "id": "check-score-is-number", "type": "decision", "label": "Score is a number?",
+  "condition": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "hasType", "right": { "value": "number" } },
+  "onTrue": "check-score-range", "onFalse": "hold-invalid-response" }
+```
+
 ### Comparison operators
 
 There is no implicit type coercion.
@@ -215,6 +242,7 @@ There is no implicit type coercion.
 | `eq`, `neq` | same primitive type, or either side `null` | strict equality. Comparing different types (`"10"` vs `10`) fails with `TYPE_MISMATCH`. |
 | `gt`, `gte`, `lt`, `lte` | two finite numbers | numeric ordering. Anything else fails with `TYPE_MISMATCH`. |
 | `in` | primitive `in` a literal array `{ "value": [...] }` | strict-equality membership |
+| `hasType` | a reference, and a literal type name: `number`, `string`, `boolean`, `null` or `missing` | true when the referenced value has that type. `missing` means the field does not exist. Unlike the other operators, an absent field or an object/array value is not an error. An object or array matches none of the type names. A response of an operation that has not been called yet is still `INVALID_REFERENCE`. |
 
 ### Validation
 
@@ -287,7 +315,7 @@ Every trace entry has `step`, `nodeId`, `nodeType`, `label`, `component` (`{ id,
 | nodeType | Extra fields |
 |---|---|
 | `service` | `target`, `operation`, `response`, `responseSource` (`default` or `scenario`) |
-| `decision` | `left` and `right` (each `{ ref?, value }`, resolved), `op`, `result` |
+| `decision` | `left` and `right` (each `{ ref?, value }`, resolved), `op`, `result`. For `hasType`, `left` also has `type`: the actual type (`number`, `string`, `boolean`, `null`, `missing`, `object` or `array`). `value` is `null` when the type is `missing`, `object` or `array`. |
 | `action` | `action`, `args` (resolved), `result`, `assignTo` |
 | `outcome` | `result`, `reason` |
 

@@ -82,7 +82,15 @@ export interface Transition {
 export interface Operand {
   ref?: string;
   value: Primitive | Primitive[];
+  /**
+   * Only on the left operand of a "hasType" decision: the actual type of the
+   * referenced field. When it is "missing", "object" or "array", `value` is null.
+   */
+  type?: ResolvedType;
 }
+
+/** The type of a value as "hasType" sees it. */
+export type ResolvedType = "number" | "string" | "boolean" | "null" | "missing" | "object" | "array";
 
 interface TraceEntryBase {
   step: number;

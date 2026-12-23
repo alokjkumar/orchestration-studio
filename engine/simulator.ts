@@ -23,6 +23,7 @@ import type {
   Operator,
   Primitive,
   RecordedStateChange,
+  ResolvedType,
   ResolvedInput,
   ScenarioExpectation,
   SimulateOptions,
@@ -176,9 +177,11 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
       return { ...common, ...executeService(node, ctx), stateChanges: [], transition: { via: "next", to: node.next } };
 
     case "decision": {
-      const left = resolveOperand(node.condition.left, ctx);
+      const { op } = node.condition;
+      // "hasType" inspects the left reference without requiring it to exist or be primitive.
+      const left = op === "hasType" ? resolveTypedOperand(node.condition.left, ctx) : resolveOperand(node.condition.left, ctx);
       const right = resolveOperand(node.condition.right, ctx);
-      const result = compare(node.condition.op, left.value, right.value);
+      const result = op === "hasType" ? left.type === right.value : compare(op, left.value, right.value);
       return {
         ...common,
         nodeType: "decision",
@@ -285,6 +288,41 @@ function resolveOperand(source: ValueSource | { value: Primitive[] }, ctx: Conte
 
 /** Resolve "<scope>.<path>" to a primitive, following own properties only. */
 function resolveReference(ref: string, ctx: Context): Primitive {
+  const found = lookupReference(ref, ctx);
+  if (!found.exists) {
+    throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: "${found.missingSegment}" does not exist.`);
+  }
+  if (found.value !== null && typeof found.value === "object") {
+    throw new RunError("TYPE_MISMATCH", `Reference "${ref}" resolved to an object or array, not a primitive value.`);
+  }
+  return found.value as Primitive;
+}
+
+/**
+ * Resolve the left operand of "hasType": like resolveOperand, but a missing field
+ * or a non-primitive value is reported as its type instead of failing. Calling a
+ * response of an operation that has not run is still an INVALID_REFERENCE error,
+ * because that is a definition mistake, not data.
+ */
+function resolveTypedOperand(source: ValueSource, ctx: Context): Operand & { type: ResolvedType } {
+  if ("value" in source) return { value: source.value, type: typeOf(source.value) }; // rejected by validation
+  const found = lookupReference(source.ref, ctx);
+  if (!found.exists) return { ref: source.ref, value: null, type: "missing" };
+  const type = typeOf(found.value);
+  return { ref: source.ref, value: type === "object" || type === "array" ? null : (found.value as Primitive), type };
+}
+
+function typeOf(value: JsonValue): ResolvedType {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "object") return "object";
+  return typeof value as "number" | "string" | "boolean";
+}
+
+type Lookup = { exists: true; value: JsonValue } | { exists: false; missingSegment: string };
+
+/** Walk "<scope>.<path>" over own properties only, reporting the first absent segment. */
+function lookupReference(ref: string, ctx: Context): Lookup {
   const [scope, ...path] = ref.split(".");
   let current: JsonValue | undefined;
   let rest: string[];
@@ -306,15 +344,11 @@ function resolveReference(ref: string, ctx: Context): Primitive {
 
   for (const segment of rest) {
     if (current === null || typeof current !== "object" || Array.isArray(current) || !Object.hasOwn(current, segment)) {
-      throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: "${segment}" does not exist.`);
+      return { exists: false, missingSegment: segment };
     }
     current = current[segment];
   }
-
-  if (current !== null && typeof current === "object") {
-    throw new RunError("TYPE_MISMATCH", `Reference "${ref}" resolved to an object or array, not a primitive value.`);
-  }
-  return current as Primitive;
+  return { exists: true, value: current as JsonValue };
 }
 
 /**
@@ -324,6 +358,10 @@ function resolveReference(ref: string, ctx: Context): Primitive {
  * - in: left is a primitive; right is a literal array; strict-equality membership.
  */
 export function compare(op: Operator, left: Primitive | Primitive[], right: Primitive | Primitive[]): boolean {
+  if (op === "hasType") {
+    // Needs the operand's type, which a bare value cannot express for missing fields; see resolveTypedOperand.
+    throw new RunError("TYPE_MISMATCH", 'Operator "hasType" is evaluated from a typed operand, not by compare().');
+  }
   if (Array.isArray(left)) throw new RunError("TYPE_MISMATCH", `Left operand of "${op}" must not be an array.`);
 
   if (op === "in") {

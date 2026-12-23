@@ -1,11 +1,12 @@
 /**
- * Engine behaviour independent of the example system: step limits, isolation,
+ * FRAMEWORK TESTS. Engine behaviour, using only inline systems and the frozen
+ * fixture in tests/fixtures (never systems/): step limits, isolation,
  * input handling, comparison semantics, arithmetic safety and extensibility.
  */
 import { describe, expect, it } from "vitest";
-import { checkExpectations, simulate } from "../engine/simulator";
+import { checkExpectations, compare, simulate } from "../engine/simulator";
 import type { SimulationResult } from "../engine/types";
-import { loadExampleSystem, minimalSystem } from "./helpers";
+import { loadReferenceSystem, minimalSystem } from "./helpers";
 
 function expectError(result: SimulationResult, code: string) {
   expect(result.status).toBe("error");
@@ -80,7 +81,7 @@ describe("step limit", () => {
 
 describe("state isolation", () => {
   it("does not leak state between executions", () => {
-    const definition = loadExampleSystem();
+    const definition = loadReferenceSystem();
     const first = simulate(definition, { input: { amount: 2500 } });
     const second = simulate(definition, { input: { amount: 4000 } });
     const third = simulate(definition, { input: { amount: 2500 } });
@@ -91,7 +92,7 @@ describe("state isolation", () => {
   });
 
   it("does not mutate the definition or scenario", () => {
-    const definition = loadExampleSystem();
+    const definition = loadReferenceSystem();
     const scenario = { input: { amount: 2500 }, mocks: { getBalance: { availableBalance: 5000 } } };
     const definitionBefore = structuredClone(definition);
     const scenarioBefore = structuredClone(scenario);
@@ -103,7 +104,7 @@ describe("state isolation", () => {
   });
 
   it("returns results that cannot affect later executions", () => {
-    const definition = loadExampleSystem();
+    const definition = loadReferenceSystem();
     const first = simulate(definition, {});
     first.finalState!.availableBalance = 999;
     const getBalance = first.trace.find((e) => e.nodeType === "service");
@@ -114,7 +115,7 @@ describe("state isolation", () => {
   });
 
   it("isolates scenario mocks to their own run", () => {
-    const definition = loadExampleSystem();
+    const definition = loadReferenceSystem();
     const failed = simulate(definition, { mocks: { screenTransaction: { status: "failed" } } });
     const passed = simulate(definition, {});
     expect(failed.status === "completed" && failed.outcome.reason).toBe("compliance_failed");
@@ -124,7 +125,7 @@ describe("state isolation", () => {
 
 describe("input resolution", () => {
   it("applies declared defaults and reports the resolved input", () => {
-    const result = simulate(loadExampleSystem(), { input: { amount: 100 } });
+    const result = simulate(loadReferenceSystem(), { input: { amount: 100 } });
     expect(result.input).toEqual({ amount: 100, currency: "GBP", accountId: "acc-001" });
   });
 
@@ -148,7 +149,7 @@ describe("input resolution", () => {
 
   it("rejects non-integer and unsafe integer amounts", () => {
     for (const amount of [10.5, Number.MAX_SAFE_INTEGER + 1, "2500"]) {
-      expectError(simulate(loadExampleSystem(), { input: { amount } }), "INVALID_INPUT");
+      expectError(simulate(loadReferenceSystem(), { input: { amount } }), "INVALID_INPUT");
     }
   });
 
@@ -281,7 +282,7 @@ describe("arithmetic", () => {
 
 describe("outcome extensibility", () => {
   it("supports arbitrary outcome results such as pending_review without engine changes", () => {
-    const def = loadExampleSystem();
+    const def = loadReferenceSystem();
     // Route compliance failures to manual review instead of rejection.
     const passed = def.nodes.find((n: any) => n.id === "check-compliance-passed");
     passed.onFalse = "mark-pending-review";
@@ -308,7 +309,7 @@ describe("outcome extensibility", () => {
 
 describe("checkExpectations", () => {
   it("reports each unmet expectation", () => {
-    const result = simulate(loadExampleSystem(), { mocks: { screenTransaction: { status: "timeout" } } });
+    const result = simulate(loadReferenceSystem(), { mocks: { screenTransaction: { status: "timeout" } } });
     expect(
       checkExpectations(result, {
         outcome: { result: "accepted" },
@@ -322,5 +323,181 @@ describe("checkExpectations", () => {
       'expected node "reserve-funds" to be visited',
       'expected node "screen-compliance" not to be visited',
     ]);
+  });
+});
+
+describe("execution trace content", () => {
+  // Moved here from the system scenario tests: the trace is a framework contract,
+  // so it is pinned against the frozen fixture rather than an editable system.
+  const definition = loadReferenceSystem();
+  const success = simulate(definition, { input: { amount: 2500, currency: "GBP", accountId: "acc-001" } });
+  if (success.status !== "completed") throw new Error("reference fixture happy path did not complete");
+  const byId = (id: string) => success.trace.find((e) => e.nodeId === id)!;
+
+  it("records a consistent, ordered execution path", () => {
+    success.trace.forEach((entry, i) => {
+      expect(entry.step).toBe(i + 1);
+      const next = success.trace[i + 1];
+      if (next) expect(entry.transition?.to).toBe(next.nodeId);
+    });
+    const last = success.trace.at(-1);
+    expect(last?.nodeType).toBe("outcome");
+    expect(last?.transition).toBeNull();
+    expect(success.steps).toBe(success.trace.length);
+  });
+
+  it("records labels and owning components", () => {
+    expect(byId("check-funds")).toMatchObject({
+      label: "Sufficient funds?",
+      component: { id: "transaction-service", label: "Transaction Service" },
+    });
+  });
+
+  it("records service target, operation and mocked response", () => {
+    expect(byId("get-balance")).toMatchObject({
+      nodeType: "service",
+      target: { id: "ledger", label: "Ledger" },
+      operation: { id: "getBalance", label: "Get available balance" },
+      response: { availableBalance: 10000 },
+      responseSource: "default",
+      transition: { via: "next", to: "record-balance" },
+    });
+  });
+
+  it("records resolved decision operands, result and selected transition", () => {
+    expect(byId("check-funds")).toMatchObject({
+      nodeType: "decision",
+      left: { ref: "state.availableBalance", value: 10000 },
+      op: "gte",
+      right: { ref: "input.amount", value: 2500 },
+      result: true,
+      transition: { via: "onTrue", to: "screen-compliance" },
+    });
+    expect(byId("check-currency")).toMatchObject({
+      left: { ref: "input.currency", value: "GBP" },
+      op: "in",
+      right: { value: ["GBP", "EUR", "USD"] },
+      result: true,
+    });
+  });
+
+  it("records actions and state changes", () => {
+    expect(byId("calculate-remaining-balance")).toMatchObject({
+      nodeType: "action",
+      action: "subtract",
+      args: [{ value: 10000 }, { value: 2500 }],
+      result: 7500,
+      stateChanges: [{ key: "availableBalance", before: 10000, after: 7500 }],
+    });
+    expect(success.stateChanges.map((c) => `${c.nodeId}:${c.key}`)).toEqual([
+      "record-balance:availableBalance",
+      "calculate-remaining-balance:availableBalance",
+      "mark-accepted:reservedAmount",
+      "mark-accepted:status",
+    ]);
+  });
+
+  it("marks scenario-provided mock responses", () => {
+    const result = simulate(definition, { mocks: { reserveFunds: { status: "failed" } } });
+    expect(result.trace.find((e) => e.nodeId === "reserve-funds")).toMatchObject({
+      responseSource: "scenario",
+      response: { status: "failed" },
+    });
+  });
+});
+
+describe("hasType operator", () => {
+  /** start → call lookup (mockable) → check: <ref> hasType <type> → yes / no */
+  function typeCheckSystem(ref: string, type: unknown) {
+    const def = minimalSystem();
+    def.nodes[0].next = "call";
+    def.nodes.push({ id: "call", type: "service", label: "Call", target: "svc", operation: "lookup", next: "check" });
+    def.nodes[1].condition = { left: { ref }, op: "hasType", right: { value: type } };
+    return def;
+  }
+  const run = (ref: string, type: string, response: object) =>
+    simulate(typeCheckSystem(ref, type), { mocks: { lookup: response as Record<string, never> } });
+  const outcomeOf = (result: SimulationResult) => (result.status === "completed" ? result.outcome.result : `error:${result.error.code}`);
+
+  it("matches each primitive type exactly, without coercion", () => {
+    const values: Array<[unknown, string]> = [
+      [42, "number"],
+      [79.99, "number"],
+      ["85", "string"],
+      [true, "boolean"],
+      [null, "null"],
+    ];
+    for (const [value, actual] of values) {
+      for (const type of ["number", "string", "boolean", "null", "missing"]) {
+        expect(outcomeOf(run("responses.lookup.value", type, { value })), `${JSON.stringify(value)} hasType ${type}`).toBe(
+          type === actual ? "yes" : "no",
+        );
+      }
+    }
+  });
+
+  it("reports an absent field as missing instead of failing", () => {
+    expect(outcomeOf(run("responses.lookup.value", "missing", {}))).toBe("yes");
+    expect(outcomeOf(run("responses.lookup.value", "number", {}))).toBe("no");
+    // A deeper path through a non-object is also missing.
+    expect(outcomeOf(run("responses.lookup.value.inner", "missing", { value: 5 }))).toBe("yes");
+  });
+
+  it("matches no type name for objects and arrays, without failing", () => {
+    for (const value of [{ a: 1 }, [1, 2]]) {
+      for (const type of ["number", "string", "boolean", "null", "missing"]) {
+        expect(outcomeOf(run("responses.lookup.value", type, { value }))).toBe("no");
+      }
+    }
+  });
+
+  it("does not see inherited properties", () => {
+    for (const ref of ["responses.lookup.toString", "responses.lookup.hasOwnProperty", "responses.lookup.valueOf"]) {
+      expect(outcomeOf(run(ref, "missing", { value: 1 })), ref).toBe("yes");
+    }
+  });
+
+  it("still fails when the operation has not been called (a definition mistake, not data)", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition = { left: { ref: "responses.lookup.value" }, op: "hasType", right: { value: "missing" } };
+    const error = expectError(simulate(def, {}), "INVALID_REFERENCE");
+    expect(error.message).toContain('operation "lookup" has not been called');
+  });
+
+  it("works on input and state references", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition = { left: { ref: "state.counter" }, op: "hasType", right: { value: "number" } };
+    expect(outcomeOf(simulate(def, {}))).toBe("yes");
+    def.nodes[1].condition = { left: { ref: "input.n" }, op: "hasType", right: { value: "string" } };
+    expect(outcomeOf(simulate(def, {}))).toBe("no");
+  });
+
+  it("records the actual type in the trace", () => {
+    const present = run("responses.lookup.value", "number", { value: 7 });
+    expect(present.trace.find((e) => e.nodeId === "check")).toMatchObject({
+      nodeType: "decision",
+      left: { ref: "responses.lookup.value", value: 7, type: "number" },
+      op: "hasType",
+      right: { value: "number" },
+      result: true,
+      transition: { via: "onTrue", to: "yes" },
+    });
+    const missing = run("responses.lookup.value", "number", {});
+    expect(missing.trace.find((e) => e.nodeId === "check")).toMatchObject({
+      left: { ref: "responses.lookup.value", value: null, type: "missing" },
+      result: false,
+    });
+    const object = run("responses.lookup.value", "number", { value: { a: 1 } });
+    expect(object.trace.find((e) => e.nodeId === "check")).toMatchObject({ left: { value: null, type: "object" } });
+  });
+
+  it("adds a type only to hasType operands", () => {
+    const result = simulate(minimalSystem(), {});
+    const check = result.trace.find((e) => e.nodeId === "check");
+    expect(check?.nodeType === "decision" && "type" in check.left).toBe(false);
+  });
+
+  it("is never routed through compare()", () => {
+    expect(() => compare("hasType", 1, "number")).toThrow(/typed operand/);
   });
 });

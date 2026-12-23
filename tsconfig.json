@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["engine", "scripts", "tests"]
+  "include": ["engine", "scripts", "tests", "systems"]
 }

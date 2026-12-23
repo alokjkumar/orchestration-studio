@@ -1,12 +1,13 @@
 /**
- * Definition and scenario validation: malformed definitions must be rejected
- * before execution with clear, located messages.
+ * FRAMEWORK TESTS. Definition and scenario validation: malformed definitions must
+ * be rejected before execution with clear, located messages. Uses only inline
+ * systems and the frozen fixture in tests/fixtures (never systems/).
  */
 import { describe, expect, it } from "vitest";
 import { validateScenarioFile, validateSystem } from "../engine/schema";
 import { simulate } from "../engine/simulator";
 import type { SystemDefinition } from "../engine/types";
-import { loadExampleSystem, minimalSystem } from "./helpers";
+import { loadReferenceSystem, minimalSystem } from "./helpers";
 
 function errorsFor(definition: unknown): string[] {
   const result = validateSystem(definition);
@@ -108,6 +109,30 @@ describe("malformed system definitions", () => {
     expect(errorsFor(noOutcome)).toContain("nodes: must contain at least one outcome node");
   });
 
+  it("requires hasType to check a reference against a known type name", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition = { left: { ref: "input.n" }, op: "hasType", right: { value: "integer" } };
+    expect(errorsFor(def).join()).toContain(
+      'nodes[1].condition.right: operator "hasType" requires { "value": <type> } with type one of: number, string, boolean, null, missing (got "integer")',
+    );
+
+    for (const right of [{ value: 5 }, { value: null }, { ref: "input.n" }, { value: ["number"] }]) {
+      def.nodes[1].condition = { left: { ref: "input.n" }, op: "hasType", right };
+      expect(errorsFor(def).join(), JSON.stringify(right)).toContain('operator "hasType" requires { "value": <type> }');
+    }
+
+    def.nodes[1].condition = { left: { value: 1 }, op: "hasType", right: { value: "number" } };
+    expect(errorsFor(def)).toContain('nodes[1].condition.left: operator "hasType" requires a reference: { "ref": "..." }');
+  });
+
+  it("accepts every supported hasType type name", () => {
+    for (const type of ["number", "string", "boolean", "null", "missing"]) {
+      const def = minimalSystem();
+      def.nodes[1].condition = { left: { ref: "input.n" }, op: "hasType", right: { value: type } };
+      expect(validateSystem(def).ok, type).toBe(true);
+    }
+  });
+
   it("rejects array operands outside the in operator, and in without an array", () => {
     const def = minimalSystem();
     def.nodes[1].condition.right = { value: [1, 2] };
@@ -126,7 +151,7 @@ describe("components and operations", () => {
   });
 
   it("rejects service nodes with unknown targets or operations", () => {
-    const def = loadExampleSystem();
+    const def = loadReferenceSystem();
     nodeById(def, "get-balance").target = "bank";
     nodeById(def, "reserve-funds").operation = "teleportFunds";
     const errors = errorsFor(def).join("\n");
@@ -135,7 +160,7 @@ describe("components and operations", () => {
   });
 
   it("rejects an operation invoked on a component that does not own it", () => {
-    const def = loadExampleSystem();
+    const def = loadReferenceSystem();
     nodeById(def, "get-balance").operation = "screenTransaction";
     expect(errorsFor(def).join()).toContain('operation "screenTransaction" belongs to component "compliance", not "ledger"');
   });
@@ -251,7 +276,7 @@ describe("unreachable nodes", () => {
 });
 
 describe("scenario files", () => {
-  const validation = validateSystem(loadExampleSystem());
+  const validation = validateSystem(loadReferenceSystem());
   const system = (validation.ok ? validation.system : undefined) as SystemDefinition;
 
   const scenario = (expect: object, extra: object = {}) => ({
@@ -299,7 +324,7 @@ describe("scenario files", () => {
   });
 
   it("rejects unknown mock operations at simulation time", () => {
-    const result = simulate(loadExampleSystem(), { mocks: { chargeCard: { ok: true } } });
+    const result = simulate(loadReferenceSystem(), { mocks: { chargeCard: { ok: true } } });
     expect(result.status === "error" && result.error.code).toBe("INVALID_SCENARIO");
   });
 });

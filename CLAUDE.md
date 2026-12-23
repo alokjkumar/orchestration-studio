@@ -9,7 +9,7 @@ Orchestration Studio lets Platform PMs describe system changes in natural langua
 ## Commands
 
 ```sh
-npm test                 # vitest: scenarios, validation, engine
+npm test                 # vitest: framework tests + system scenario tests
 npm run typecheck        # tsc --noEmit
 npm run simulate -- <scenario> [--system <dir>] [--json] | --list
 ```
@@ -26,8 +26,9 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 - `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `ACTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation and produces unreachable-node warnings.
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
 - `engine/simulator.ts` holds `simulate()` (pure, deterministic) and `checkExpectations()`.
-- `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json` and `requirements.md`.
-- `scripts/simulate.ts` is the CLI. It is the only code that does file I/O.
+- `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
+- `scripts/simulate.ts` is the CLI. It is the only non-test code that does file I/O.
+- `tests/` holds two kinds of tests that must stay separate (see "Testing").
 
 ## Hard constraints
 
@@ -51,7 +52,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 3. Offer a definition-only workaround if one exists (for example: chained decisions instead of `and`).
 4. Ask for authorisation.
 
-Changes to `tests/` that only add or adjust scenarios don't need authorisation. Changes to the engine test suites, `scripts/` or project configuration do.
+Changes to `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to framework tests, `tests/fixtures/`, `tests/helpers.ts`, `tests/system-helpers.ts`, `tests/boundaries.test.ts`, `tests/systems.test.ts`, `scripts/` or project configuration do.
 
 ## Changing a system's behaviour (the usual task)
 
@@ -77,7 +78,7 @@ The full reference with an example of every node type is in the README. The rule
   - `outcome`: `result` (any string), optional `reason`. There must be at least one.
 - **Values.** A value is `{ "value": <literal> }` or `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" }`.
   - A `responses.*` reference is only valid after that operation's service node has run on the current path.
-  - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte` and `in`. For `in`, `right` is `{ "value": [ ... ] }`.
+  - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`.
   - There is no type coercion: compare numbers with numbers and strings with strings.
 - **State.** Every key a node writes must already exist in `initialState`. State is flat and holds primitive values only.
 - **Components and operations.** A new external dependency means a new component plus one or more operations. Each operation has a default mock `response`. Scenarios override that response via `mocks.<operationId>`.
@@ -85,17 +86,34 @@ The full reference with an example of every node type is in the README. The rule
 - **Outcomes.** Keep the terminal `status` in state consistent with the outcome `result`. The example does this with a state update before every outcome.
 - **Strict schemas.** Unknown keys are rejected, so a typo like `nxt` fails validation with its exact location. Read the reported path before changing anything else.
 - **Cycles** are allowed, and `maxSteps` bounds them.
+- **Service failures are data.** Model unavailability, timeouts and bad responses as response values (e.g. `status`) and branch to a business outcome. Never rely on an engine error (`status: "error"`) to represent a service failure. Mocks replace the whole default response, so a field may be absent or of the wrong type. Guard such fields with `hasType` before comparing them (see "Modelling service failures" in the README).
+
+## Testing
+
+There are two kinds of test. Keep them apart.
+
+| | Framework tests | System scenario tests |
+|---|---|---|
+| Purpose | Engine and validation behaviour: semantics, errors, safety, trace format. | The business behaviour of one editable system. |
+| Files | `tests/engine.test.ts`, `tests/validation.test.ts` | `tests/systems.test.ts` (generic, runs every `systems/*/scenarios.json`), `systems/<name>/<name>.test.ts` (that system's business invariants, kept with its definition) |
+| Inputs | Inline systems (`minimalSystem()`) and frozen fixtures in `tests/fixtures/` (`loadReferenceSystem()`), via `tests/helpers.ts` | The real definitions in `systems/`, via `tests/system-helpers.ts` |
+| Should break when | The engine's behaviour changes. | A system's business rules change. |
+
+- **Framework tests must never read `systems/`.** `tests/boundaries.test.ts` fails if `tests/helpers.ts` or any top-level `*.test.ts` other than `systems.test.ts` imports `system-helpers` or has a path literal pointing into `systems/`. As a result, a PM-driven edit to `systems/` can only break system scenario tests.
+- **`tests/fixtures/reference-flow.json` is frozen.** It is a realistic multi-step flow that uses every node type, and framework assertions pin its exact values (balances, node ids, reasons). Don't edit it to mirror business changes. If a framework test needs something new, prefer an inline system or a new fixture file over changing this one.
+- **Business changes are covered by scenarios.** Add or adjust scenarios in `systems/<name>/scenarios.json`. `tests/systems.test.ts` picks them up automatically, so a new system directory is tested with no code change. Put cross-scenario business rules (e.g. "funds are only reserved on acceptance") in `systems/<name>/<name>.test.ts`. Load the system with `loadSystem(basename(import.meta.dirname))` from `tests/system-helpers.ts` so the directory stays portable. Update those rules when requirements change.
+- **When a framework test fails after a `systems/` edit**, that is a boundary leak, not a reason to change the assertion. Report it.
 
 ## Extending the engine (only with explicit authorisation)
 
-- New operator: add it to `OPERATORS` in `schema.ts`, define its semantics in `compare()` in `simulator.ts`, document it in the README, and add tests.
+- New operator: add it to `OPERATORS` in `schema.ts`, define its semantics in `compare()` in `simulator.ts`, document it in the README, and add tests. An operator that needs more than two resolved primitives (like `hasType`, which must see absent fields) is evaluated in the `decision` case of `executeNode()` instead, with validation in `ConditionSchema`.
 - New action: add it to `ACTIONS` (with its arity) in `schema.ts`, implement it in `ACTION_IMPLEMENTATIONS` in `simulator.ts`, then document and test it. TypeScript enforces that the two lists match.
 - New node type: add a schema to the `NodeSchema` union, a case in `executeNode()`, a `TraceEntry` variant, transition and value-source handling in `schema.ts`, CLI printing, README docs and tests.
 - Keep every trace entry self-describing, so a UI can rebuild the execution path without re-running any logic.
 
 ## Conventions
 
-- TypeScript is strict ESM with no build step. Tests are in `tests/*.test.ts`, and engine tests build small inline systems (`minimalSystem()` in `tests/helpers.ts`) rather than depending on the example.
+- TypeScript is strict ESM with no build step. See "Testing" for how tests are organised.
 - Error messages name the location (`nodes[3] (check-funds).condition.op`) and the offending value.
 - Prefer clarity over cleverness. This codebase is read by PMs as well as engineers.
 - Saved implementation plans live in `.claude/plans/`.

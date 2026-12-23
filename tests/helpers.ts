@@ -1,25 +1,32 @@
+/**
+ * Helpers for FRAMEWORK tests (engine, validation).
+ *
+ * This module must never read from systems/. Framework tests use only the frozen
+ * fixtures in tests/fixtures/ or small inline systems, so business changes to
+ * systems/ cannot break them. Helpers for system scenario tests live in
+ * system-helpers.ts. tests/boundaries.test.ts enforces this split.
+ */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { checkExpectations } from "../engine/simulator";
 import type { ScenarioExpectation, SimulationResult } from "../engine/types";
 
-export const EXAMPLE_DIR = join(import.meta.dirname, "..", "systems", "transaction-processing");
+export const FIXTURES_DIR = join(import.meta.dirname, "fixtures");
 
 export function loadJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
-/** A fresh, mutable copy of the example transaction-processing definition. */
-export function loadExampleSystem(): any {
-  return loadJson(join(EXAMPLE_DIR, "system.json"));
+/**
+ * A fresh, mutable copy of the frozen reference fixture: a realistic multi-step
+ * flow that uses every node type. Tests may mutate the returned copy freely.
+ */
+export function loadReferenceSystem(): any {
+  return loadJson(join(FIXTURES_DIR, "reference-flow.json"));
 }
 
-export function loadExampleScenarios(): unknown {
-  return loadJson(join(EXAMPLE_DIR, "scenarios.json"));
-}
-
-/** A small valid system for engine tests that should not depend on the example. */
+/** A small valid system for engine tests that need only a trigger, a decision and two outcomes. */
 export function minimalSystem(): any {
   return {
     id: "minimal",

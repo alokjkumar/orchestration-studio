@@ -22,7 +22,12 @@ import type {
 // ---------------------------------------------------------------------------
 
 export const NODE_TYPES = ["trigger", "service", "decision", "action", "stateUpdate", "outcome"] as const;
-export const OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "in"] as const;
+export const OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "hasType"] as const;
+/**
+ * Type names accepted on the right of "hasType". "missing" means the referenced
+ * field does not exist. A field holding an object or array matches none of them.
+ */
+export const VALUE_TYPES = ["number", "string", "boolean", "null", "missing"] as const;
 export const INPUT_TYPES = ["string", "integer", "number", "boolean"] as const;
 export const REFERENCE_SCOPES = ["input", "state", "responses"] as const;
 
@@ -97,6 +102,20 @@ const ConditionSchema = z
     }
     if (condition.op !== "in" && rightIsList) {
       ctx.addIssue({ code: "custom", path: ["right"], message: `operator "${condition.op}" does not accept an array` });
+    }
+    if (condition.op === "hasType") {
+      if (!("ref" in condition.left)) {
+        ctx.addIssue({ code: "custom", path: ["left"], message: 'operator "hasType" requires a reference: { "ref": "..." }' });
+      }
+      const right = condition.right;
+      const typeName = "value" in right ? right.value : undefined;
+      if (typeof typeName !== "string" || !(VALUE_TYPES as readonly string[]).includes(typeName)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["right"],
+          message: `operator "hasType" requires { "value": <type> } with type one of: ${VALUE_TYPES.join(", ")} (got ${JSON.stringify("value" in right ? right.value : right)})`,
+        });
+      }
     }
   });
 
