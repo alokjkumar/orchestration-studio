@@ -25,10 +25,18 @@ describe("view state", () => {
     expect(currentPrefs(back)).toMatchObject({ layout: "flow", pathOnly: true, collapse: { default: "collapsed", overrides: ["verify"] } });
   });
 
+  it("starts with curved arrows and keeps the arrow style per mode", () => {
+    const s = run(initialViewState(), { type: "setEdgeStyle", edgeStyle: "rectangular" });
+    expect(currentPrefs(s).edgeStyle).toBe("rectangular");
+    const presenter = run(s, { type: "setMode", mode: "presenter" });
+    expect(currentPrefs(presenter).edgeStyle).toBe("curved");
+    expect(currentPrefs(run(presenter, { type: "setMode", mode: "workspace" })).edgeStyle).toBe("rectangular");
+  });
+
   it("never holds simulation state: it has no session, inputs or mocks", () => {
     const s = run(initialViewState(), { type: "setMode", mode: "presenter" });
     expect(Object.keys(s).sort()).toEqual(["mode", "prefs"]);
-    expect(Object.keys(currentPrefs(s)).sort()).toEqual(["collapse", "details", "direction", "layout", "mergeOutcomes", "pathOnly"]);
+    expect(Object.keys(currentPrefs(s)).sort()).toEqual(["collapse", "details", "direction", "edgeStyle", "layout", "mergeOutcomes", "pathOnly"]);
   });
 
   it("groups outcomes by result in Presenter only, by default, and remembers the choice per mode", () => {

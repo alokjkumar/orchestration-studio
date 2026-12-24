@@ -354,6 +354,14 @@ export function App() {
             Horizontal
           </Seg>
         </div>
+        <div className="segmented" role="radiogroup" aria-label="Arrow style">
+          <Seg on={prefs.edgeStyle === "curved"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "curved" })} title="Curved arrows">
+            Curved
+          </Seg>
+          <Seg on={prefs.edgeStyle === "rectangular"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "rectangular" })} title="Arrows in horizontal and vertical runs">
+            Rectangular
+          </Seg>
+        </div>
         <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
           Fit
         </button>
@@ -407,6 +415,7 @@ export function App() {
       baseGraph={graph}
       overlay={current ? overlay : null}
       direction={prefs.direction}
+      edgeStyle={prefs.edgeStyle}
       layout={prefs.layout}
       pathOnly={prefs.pathOnly}
       presenter={presenter}

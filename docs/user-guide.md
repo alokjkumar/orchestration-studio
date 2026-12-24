@@ -80,7 +80,7 @@ You don't need to read or write JSON, but you can: everything is plain files.
   - Ownership is shown as coloured component chips.
   - A service call with a retry policy has a "↻ up to N attempts" badge.
 - After a run, the executed path is highlighted with step numbers, and steps that didn't run are faded.
-- **Toolbar:** **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Fit** and **Fit executed path**.
+- **Toolbar:** **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Curved / Rectangular** (arrow style; each mode remembers its own), **Fit** and **Fit executed path**.
 
 ### Running scenarios
 

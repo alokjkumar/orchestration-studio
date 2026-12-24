@@ -33,6 +33,7 @@ import {
 } from "../lib/collapse";
 import { serviceNodesRunCount, type ExecutionOverlay, type Resumption } from "../lib/execution";
 import type { ComponentInfo, WorkflowGraph as BaseGraph } from "../lib/graph";
+import { orthogonalRoute, roundedPath, type EdgeStyle } from "../lib/edgeRouting";
 import { layoutGraph, placeFrames, type Density, type Direction, type PlacedFrame, type Point, type PositionedNode } from "../lib/layout";
 import { layoutSwimlanes, type CallStub, type Lane, type Side } from "../lib/swimlanes";
 import type { LayoutKind } from "../lib/viewState";
@@ -70,6 +71,8 @@ type StubData = { stub: CallStub; executed: boolean; dimmed: boolean; steps: num
 type RoutedEdgeData = {
   /** Dagre's routed points (flow layout), or anchors for a smooth-step route (swimlanes). */
   points: Point[];
+  /** Draw `points` as horizontal and vertical runs (already routed) rather than a curve. */
+  rectangular: boolean;
   anchors: { source: Point; target: Point; sourceSide: Side; targetSide: Side; } | null;
   labelPosition: Point | null;
   label: string | null;
@@ -95,6 +98,7 @@ interface Props {
   /** Execution overlay over ORIGINAL node and edge ids. */
   overlay: ExecutionOverlay | null;
   direction: Direction;
+  edgeStyle: EdgeStyle;
   layout: LayoutKind;
   pathOnly: boolean;
   presenter: boolean;
@@ -111,7 +115,7 @@ interface Props {
 }
 
 export function WorkflowGraph(props: Props) {
-  const { graph, baseGraph, overlay, direction, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
+  const { graph, baseGraph, overlay, direction, edgeStyle, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
   const { setViewport, getViewport } = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const density: Density = presenter && !details ? "compact" : "full";
@@ -231,7 +235,10 @@ export function WorkflowGraph(props: Props) {
   }, [laidOut, lifted, overlay, active, baseGraph, selectedNodeId, direction, density, details]);
 
   const edges = useMemo<RoutedFlowEdge[]>(() => {
-    const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points, anchors, labelPosition }) => {
+    const boxes = new Map(laidOut.nodes.map((n) => [n.id, n]));
+    const rectangular = edgeStyle === "rectangular";
+    const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points: waypoints, anchors, labelPosition }) => {
+      const points = rectangular && !anchors ? orthogonalRoute(waypoints, direction, boxes.get(edge.source), boxes.get(edge.target)) : waypoints;
       const executed = active && lifted!.executedEdges.has(edge.id);
       // Presenter says yes/no for a binary branch. Into a merged outcome, the label is kept
       // short (the terminal lists the reasons); the reason is on hover.
@@ -247,7 +254,7 @@ export function WorkflowGraph(props: Props) {
         target: edge.target,
         selectable: false,
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: executed ? "var(--path)" : "var(--edge)" },
-        data: { points, anchors, labelPosition, label, labelClass, title, executed, dimmed: active && !executed, call: false },
+        data: { points, rectangular: rectangular && !anchors, anchors, labelPosition, label, labelClass, title, executed, dimmed: active && !executed, call: false },
       };
     });
     for (const call of laidOut.callEdges) {
@@ -259,11 +266,11 @@ export function WorkflowGraph(props: Props) {
         target: call.target,
         selectable: false,
         markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: executed ? "var(--path)" : "var(--edge)" },
-        data: { points: [], anchors: { source: call.from, target: call.to, sourceSide: call.sourceSide, targetSide: call.targetSide }, labelPosition: null, label: null, labelClass: "plain", title: null, executed, dimmed: active && !executed, call: true },
+        data: { points: [], rectangular: false, anchors: { source: call.from, target: call.to, sourceSide: call.sourceSide, targetSide: call.targetSide }, labelPosition: null, label: null, labelClass: "plain", title: null, executed, dimmed: active && !executed, call: true },
       });
     }
     return out;
-  }, [laidOut, lifted, overlay, active, presenter, baseGraph]);
+  }, [laidOut, lifted, overlay, active, presenter, baseGraph, edgeStyle, direction]);
 
   // Initial view: the whole diagram when it fits at a legible zoom, otherwise start at
   // the trigger at a legible zoom (fitting the cross-axis when it already fits).
@@ -619,7 +626,7 @@ function RoutedEdge({ id, data, markerEnd }: EdgeProps<RoutedFlowEdge>) {
     });
     path = d;
     labelPosition = { x: lx, y: ly };
-  } else path = basisPath(data.points);
+  } else path = data.rectangular ? roundedPath(data.points) : basisPath(data.points);
   const className = `wf-edge ${data.executed ? "wf-edge--executed" : ""} ${data.dimmed ? "wf-edge--dimmed" : ""} ${data.call ? "wf-edge--call" : ""}`;
   return (
     <>
