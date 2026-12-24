@@ -134,10 +134,9 @@ code,
   --right-default: 400px;
   display: grid;
   grid-template-columns: var(--left-w, var(--left-default)) minmax(0, 1fr) var(--right-w, var(--right-default));
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas:
     "top top top"
-    "desc desc desc"
     "notice notice notice"
     "left canvas right";
   height: 100vh;
@@ -276,8 +275,8 @@ code,
   font-weight: 600;
 }
 
+/* Beneath the diagram toolbar, in the canvas column. */
 .scenario-description {
-  grid-area: desc;
   padding: 6px 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -1586,10 +1585,9 @@ textarea {
 
 .app--presenter {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas:
     "top"
-    "banner"
     "notice"
     "canvas";
 }
@@ -1602,7 +1600,6 @@ textarea {
 }
 
 .presenter-banner-row {
-  grid-area: banner;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   padding: 10px 18px;
