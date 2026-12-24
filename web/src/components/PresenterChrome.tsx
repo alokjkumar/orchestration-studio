@@ -125,6 +125,19 @@ export function NodeCard({ node, onClose, onExpand }: { node: PresentedNode; onC
       </button>
       <div className="node-card__label">{node.label}</div>
       {node.description && <p>{node.description}</p>}
+      {!isSubprocess(node) && node.merged && (
+        <>
+          <p className="muted">Every way the workflow can end “{node.result}”:</p>
+          <ul>
+            {node.merged.map((m) => (
+              <li key={m.id}>
+                {m.label}
+                {m.reason && <span className="muted"> · {m.reason}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {isSubprocess(node) && (
         <button className="button button--small" onClick={() => onExpand(node.id)}>
           Show the {node.members.length} steps inside

@@ -49,6 +49,8 @@ type WorkflowNodeData = {
   direction: Direction;
   density: Density;
   details: boolean;
+  /** The outcome node the run reached (original id), so a merged terminal can show its reason. */
+  reachedOutcome: string | null;
   /** Subprocess nodes: how the underlying nodes ran, with member labels for display. */
   run: (SubprocessRun & { labelOf: (id: string) => string }) | null;
   /**
@@ -198,7 +200,20 @@ export function WorkflowGraph(props: Props) {
         draggable: false,
         connectable: false,
         selected: node.id === selectedNodeId,
-        data: { node, status, steps: lifted?.stepsByNode.get(node.id) ?? [], resumptions: lifted?.resumptions.get(node.id) ?? [], selected: node.id === selectedNodeId, direction, density, details, run, calls, onToggle: toggle },
+        data: {
+          node,
+          status,
+          steps: lifted?.stepsByNode.get(node.id) ?? [],
+          resumptions: lifted?.resumptions.get(node.id) ?? [],
+          selected: node.id === selectedNodeId,
+          direction,
+          density,
+          details,
+          reachedOutcome: active ? (overlay?.outcomeNodeId ?? null) : null,
+          run,
+          calls,
+          onToggle: toggle,
+        },
       });
     }
     for (const stub of laidOut.stubs) {
@@ -214,7 +229,10 @@ export function WorkflowGraph(props: Props) {
   const edges = useMemo<RoutedFlowEdge[]>(() => {
     const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points, anchors, labelPosition }) => {
       const executed = active && lifted!.executedEdges.has(edge.id);
-      const label = edge.labelKind === "branch" && presenter && (edge.via === "onTrue" || edge.via === "onFalse") ? (edge.via === "onTrue" ? "yes" : "no") : edge.label;
+      // Presenter says yes/no for a binary branch; into a merged outcome, the reason follows.
+      const yesNo = edge.labelKind === "branch" && presenter && (edge.via === "onTrue" || edge.via === "onFalse") ? (edge.via === "onTrue" ? "yes" : "no") : null;
+      const reasons = edge.reasons?.join(" / ");
+      const label = yesNo ? (reasons ? `${yesNo} · ${reasons}` : yesNo) : edge.label;
       const labelClass = edge.labelKind === "exit" ? "exit" : edge.via === "onTrue" ? "true" : edge.via === "onFalse" ? "false" : "plain";
       const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : null;
       return {
@@ -338,7 +356,9 @@ function formatSteps(steps: number[]): string {
 // ---------------------------------------------------------------------------
 
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlowNode>) {
-  const { node, status, steps, resumptions, selected, direction, density, details, run, calls, onToggle } = data;
+  const { node, status, steps, resumptions, selected, direction, density, details, reachedOutcome, run, calls, onToggle } = data;
+  const merged = !isSubprocess(node) ? node.merged : undefined;
+  const reached = merged?.find((m) => m.id === reachedOutcome);
   const [targetPos, sourcePos] = direction === "LR" ? [Position.Left, Position.Right] : [Position.Top, Position.Bottom];
   const compact = density === "compact";
   const sub = isSubprocess(node) ? node : null;
@@ -362,7 +382,9 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
           {status === "error" && <span className="wf-node__error wf-node__error--corner">{sub ? "stopped here" : "error here"}</span>}
           {status === "waiting" && <span className="wf-node__waiting wf-node__error--corner">⏸ {sub ? "waiting inside" : "waiting"}</span>}
         </div>
-      ) : (
+      ) : null}
+      {compact && reached && <div className="wf-node__merged wf-node__merged--reached">{reached.reason ?? reached.label}</div>}
+      {compact ? null : (
       <>
       <div className="wf-node__type">
         {sub ? (
@@ -390,7 +412,16 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<WorkflowFlow
         {node.label}
         <RepeatedCalls calls={calls} subprocess={!!sub} />
       </div>
-      {!isSubprocess(node) && <TechnicalDetail node={node} />}
+      {merged && (
+        <ul className="wf-node__merged" aria-label="Outcomes grouped here">
+          {merged.map((m) => (
+            <li key={m.id} className={m.id === reachedOutcome ? "wf-node__merged--reached" : undefined} title={m.label}>
+              {m.reason ?? m.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!isSubprocess(node) && !merged && <TechnicalDetail node={node} />}
       {details && resumptions.length > 0 && (
         <div className="wf-node__resumed" title="Suspended, then resumed when the event arrived. A resumption is not a second execution of the step.">
           {resumptions.map((r) => `⏸ ${r.suspendedAt} → ▶ ${r.resumedAt}`).join(" · ")}

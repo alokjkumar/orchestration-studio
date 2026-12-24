@@ -23,6 +23,8 @@ export interface ViewPrefs {
   collapse: CollapseState;
   /** Step counts and technical detail on nodes. */
   details: boolean;
+  /** Draw outcomes with the same result as one terminal (Presenter only; display only). */
+  mergeOutcomes: boolean;
 }
 
 export interface ViewState {
@@ -31,8 +33,8 @@ export interface ViewState {
 }
 
 export const DEFAULT_PREFS: Record<Mode, ViewPrefs> = {
-  workspace: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "expanded", overrides: [] }, details: true },
-  presenter: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "collapsed", overrides: [] }, details: false },
+  workspace: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "expanded", overrides: [] }, details: true, mergeOutcomes: false },
+  presenter: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "collapsed", overrides: [] }, details: false, mergeOutcomes: true },
 };
 
 export function initialViewState(mode: Mode = "workspace"): ViewState {
@@ -45,6 +47,7 @@ export type ViewAction =
   | { type: "setDirection"; direction: Direction }
   | { type: "setPathOnly"; pathOnly: boolean }
   | { type: "setDetails"; details: boolean }
+  | { type: "setMergeOutcomes"; mergeOutcomes: boolean }
   | { type: "expandAll" }
   | { type: "collapseAll" }
   | { type: "toggleSubprocess"; id: string }
@@ -65,6 +68,8 @@ export function viewReducer(state: ViewState, action: ViewAction): ViewState {
       return update({ pathOnly: action.pathOnly });
     case "setDetails":
       return update({ details: action.details });
+    case "setMergeOutcomes":
+      return update({ mergeOutcomes: action.mergeOutcomes });
     case "expandAll":
       return update({ collapse: { default: "expanded", overrides: [] } });
     case "collapseAll":

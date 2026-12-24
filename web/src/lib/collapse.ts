@@ -33,7 +33,21 @@ export interface SubprocessNode {
   unreachable: boolean;
 }
 
-export type PresentedNode = (GraphNode & { /** Expanded subprocess this node belongs to. */ frame?: string }) | SubprocessNode;
+/** One outcome a merged Presenter terminal stands for (see outcomes.ts). */
+export interface MergedOutcome {
+  id: string;
+  label: string;
+  reason?: string;
+}
+
+export type PresentedNode =
+  | (GraphNode & {
+      /** Expanded subprocess this node belongs to. */
+      frame?: string;
+      /** Presenter only: the outcomes (same result) this terminal stands for. */
+      merged?: MergedOutcome[];
+    })
+  | SubprocessNode;
 
 export type PresentedEdgeKind = "edge" | "entry" | "exit";
 
@@ -43,6 +57,8 @@ export interface PresentedEdge extends GraphEdge {
   labelKind: "branch" | "exit" | null;
   /** Original edge ids this edge stands for. */
   underlying: string[];
+  /** Presenter, merged outcomes only: the reason(s) of the outcome(s) this edge originally reached. */
+  reasons?: string[];
 }
 
 /** An expanded, valid subprocess: drawn as a frame around its members. */

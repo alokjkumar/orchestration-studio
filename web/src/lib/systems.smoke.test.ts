@@ -12,6 +12,7 @@ import { simulate } from "../../../engine/simulator";
 import { discoverSystems } from "./discovery";
 import { mapExecution } from "./execution";
 import { presentGraph, presentOverlay } from "./collapse";
+import { mergeOutcomes } from "./outcomes";
 import { buildGraph } from "./graph";
 import { layoutGraph } from "./layout";
 import { validatePresentation } from "./presentation";
@@ -73,6 +74,9 @@ describe.each(entries.map((e) => [e.dir, e] as const))("%s", (_dir, entry) => {
   const presentations = [
     ["expanded", presentGraph(graph, subprocesses, new Set())],
     ["collapsed", presentGraph(graph, subprocesses, new Set(subprocesses.map((s) => s.id)))],
+    // Presenter's "group outcomes by result", over both of the above.
+    ["expanded, outcomes merged", mergeOutcomes(presentGraph(graph, subprocesses, new Set()))],
+    ["collapsed, outcomes merged", mergeOutcomes(presentGraph(graph, subprocesses, new Set(subprocesses.map((s) => s.id))))],
   ] as const;
 
   it("has no presentation problems", () => {

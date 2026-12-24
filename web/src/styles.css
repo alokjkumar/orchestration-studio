@@ -1594,6 +1594,20 @@ textarea {
   color: var(--danger, #b42318);
   border-color: currentColor;
 }
+/* Presenter: a terminal standing for several outcomes with the same result. */
+.wf-node__merged {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+div.wf-node__merged {
+  padding-left: 0;
+}
+.wf-node__merged--reached {
+  color: var(--text, inherit);
+  font-weight: 700;
+}
 .wf-node__retry {
   font-weight: 600;
 }

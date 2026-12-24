@@ -50,7 +50,8 @@ const lines = (text: string | undefined, perLine = CHARS_PER_LINE) => (text ? Ma
 /** Height estimate from content, so wrapped labels are never clipped. */
 export function estimateNodeHeight(node: GraphNode | PresentedNode, density: Density = "full"): number {
   // Glyph inline with a large label; no header row.
-  if (density === "compact") return Math.max(1, lines(node.label, 18)) * 24 + 24;
+  const merged = node.nodeType !== "subprocess" && "merged" in node ? node.merged : undefined;
+  if (density === "compact") return Math.max(1, lines(node.label, 18)) * 24 + 24 + (merged ? 20 : 0);
   if (node.nodeType === "subprocess") {
     let height = 30;
     height += lines(node.label) * 20;
@@ -66,7 +67,8 @@ export function estimateNodeHeight(node: GraphNode | PresentedNode, density: Den
   if (node.computation) height += lines(node.computation, 32) * 16;
   if (node.operation) height += LINE_HEIGHT;
   if (node.writes?.length) height += lines(node.writes.join(", "), 32) * 16;
-  if (node.result) height += LINE_HEIGHT;
+  if (node.result && !merged) height += LINE_HEIGHT;
+  if (merged) height += merged.reduce((h, m) => h + lines(m.reason ?? m.label, 32) * 16, 0) + 8;
   if (node.component) height += 24;
   return height + 16;
 }

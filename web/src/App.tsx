@@ -9,6 +9,7 @@ import { NodeCard, OutcomeBanner, ScenarioDrawer } from "./components/PresenterC
 import { NodeInspector, OutcomeCard, StateView, SubprocessInspector, TraceList, type RunState } from "./components/ResultPanel";
 import { Legend, WorkflowGraph } from "./components/WorkflowGraph";
 import { presentGraph } from "./lib/collapse";
+import { mergeOutcomes } from "./lib/outcomes";
 import { discoverSystems, type Problem } from "./lib/discovery";
 import { mapExecution } from "./lib/execution";
 import { buildGraph } from "./lib/graph";
@@ -147,10 +148,12 @@ export function App() {
   }, [session?.system, session?.dir, entry]);
   const subprocessIds = useMemo(() => presentation.subprocesses.map((s) => s.id), [presentation]);
   const collapsedKey = [...collapsedSet(prefs.collapse, subprocessIds)].join(",");
-  const presented = useMemo(
-    () => (graph ? presentGraph(graph, presentation.subprocesses, new Set(collapsedKey ? collapsedKey.split(",") : [])) : null),
-    [graph, presentation, collapsedKey],
-  );
+  const mergeResults = presenter && prefs.mergeOutcomes;
+  const presented = useMemo(() => {
+    if (!graph) return null;
+    const collapsed = presentGraph(graph, presentation.subprocesses, new Set(collapsedKey ? collapsedKey.split(",") : []));
+    return mergeResults ? mergeOutcomes(collapsed) : collapsed;
+  }, [graph, presentation, collapsedKey, mergeResults]);
   useEffect(() => {
     // Only once the definition on screen is current, so a briefly invalid file never
     // forgets the user's expand/collapse choices.
@@ -331,6 +334,10 @@ export function App() {
         <>
           <label className="toggle" title="Show step numbers and technical detail on the diagram">
             <input type="checkbox" checked={prefs.details} onChange={(e) => dispatch({ type: "setDetails", details: e.target.checked })} /> Show details
+          </label>
+          <label className="toggle" title="Draw outcomes with the same result (e.g. every “rejected”) as one end point. Each reason stays on its incoming arrow.">
+            <input type="checkbox" checked={prefs.mergeOutcomes} onChange={(e) => dispatch({ type: "setMergeOutcomes", mergeOutcomes: e.target.checked })} /> Group outcomes by
+            result
           </label>
           <button className={`button button--small ${drawerOpen ? "is-active" : ""}`} onClick={() => setDrawerOpen(!drawerOpen)} aria-expanded={drawerOpen}>
             ⚙ Adjust scenario
