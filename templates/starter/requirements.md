@@ -10,7 +10,7 @@ Approve an expense claim only when the amount is positive and within the departm
 
 | Component | Responsibility |
 |---|---|
-| Expense Service | Receives expense claims and owns their status. |
+| Expense Service | Receives expense claims and decides on them. |
 | Budget Service | Operation: **Get remaining budget** (`found` with `remaining` in cents, or `unavailable`). |
 
 ## Input
@@ -23,6 +23,10 @@ Approve an expense claim only when the amount is positive and within the departm
 ## Rules
 
 1. A claim whose amount is not positive is **rejected** (`invalid_amount`) without calling the Budget Service.
-2. If the remaining budget cannot be read, the claim is **rejected** (`budget_unavailable`). It is never approved blindly.
-3. A claim up to and including the remaining budget is **approved**; above it, **rejected** (`over_budget`).
-4. The terminal `status` in state always matches the outcome.
+2. If the Budget Service is unavailable, the claim is **rejected** (`budget_unavailable`). It is never approved blindly.
+3. A claim up to and including the remaining budget is **approved**, and the approved amount is recorded; above it, **rejected** (`over_budget`).
+4. The outcome (with its reason) is the claim's terminal record. `approvedAmount` stays 0 unless the claim is approved.
+
+## Service contract
+
+**Get remaining budget** returns `found` (with `remaining`, an integer in cents) or `unavailable`. The flow relies on this contract: a mocked response that breaks it is a configuration error (`INVALID_SCENARIO`), not a rejection.

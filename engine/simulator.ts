@@ -5,6 +5,15 @@
  */
 import {
   CheckpointSchema,
+  checkFieldValue,
+  computedArgs,
+  computedFunction,
+  decisionForm,
+  matchDomain,
+  checkMock,
+  checkResponse,
+  findResponseField,
+  joinPath,
   DEFAULT_MAX_STEPS,
   DeliveredEventSchema,
   ScenarioRunSchema,
@@ -15,9 +24,12 @@ import {
   validateSystem,
 } from "./schema";
 import type {
-  ActionName,
+  FunctionName,
+  ComputedValue,
   Checkpoint,
   ComponentRef,
+  Condition,
+  EvaluatedCondition,
   DeliveredEvent,
   EventDeclaration,
   ErrorCode,
@@ -46,10 +58,10 @@ import type {
 } from "./types";
 
 // ---------------------------------------------------------------------------
-// Supported actions. Arity is declared (and validated) in schema.ts.
+// Functions for computed values. Arity is declared (and validated) in schema.ts.
 // ---------------------------------------------------------------------------
 
-const ACTION_IMPLEMENTATIONS: Record<ActionName, (args: number[]) => number> = {
+const FUNCTION_IMPLEMENTATIONS: Record<FunctionName, (args: number[]) => number> = {
   add: ([a, b]) => a! + b!,
   subtract: ([a, b]) => a! - b!,
 };
@@ -278,7 +290,7 @@ function advance(run: Run, start: Node): SimulationResult {
         );
       }
       run.step += 1;
-      const entry = executeNode(node, run.ctx, run.step);
+      const entry = executeNode(node, run.ctx, run.step, retryAttempt(run.trace.at(-1), node));
       run.trace.push(entry);
       for (const change of entry.stateChanges) run.stateChanges.push({ step: run.step, nodeId: node.id, ...change });
 
@@ -306,6 +318,21 @@ function advance(run: Run, start: Node): SimulationResult {
     if (!(err instanceof RunError)) throw err;
     return errorResult(run, { code: err.code, message: err.message, nodeId: node.id });
   }
+}
+
+/**
+ * The attempt number for the next call of a service node with a retry policy. Attempts
+ * belong to one visit of the node: only the node's own retry transition continues the
+ * count. Entering it any other way (from another node, a business loop back, or after a
+ * resumption) starts again at 1. The operation's invocation counter is separate and
+ * never restarts.
+ */
+function retryAttempt(previous: TraceEntry | undefined, node: Node): number {
+  if (node.type !== "service" || !node.retry) return 1;
+  if (previous?.nodeType === "service" && previous.nodeId === node.id && previous.transition?.via === "retry" && previous.retry) {
+    return previous.retry.attempt + 1;
+  }
+  return 1;
 }
 
 /**
@@ -367,7 +394,7 @@ function reject(rejection: SimulationError): ResumeResult {
 
 function checkpointOf(run: Run): Checkpoint {
   return structuredClone({
-    version: 1,
+    version: 2,
     systemId: run.system.id,
     definition: run.definition,
     run: { input: run.ctx.input, mocks: run.ctx.mocks, maxSteps: run.maxSteps },
@@ -420,6 +447,8 @@ function checkEvent(system: SystemDefinition, waitNode: NodeOfType<"wait">, raw:
       issues.push({ path: `payload.${key}`, message: `required payload field "${key}" (${field.label}) is missing` });
     } else if (!matchesInputType(payload[key], field.type)) {
       issues.push({ path: `payload.${key}`, message: `expected ${field.type}, got ${JSON.stringify(payload[key])}` });
+    } else if (field.values && !field.values.some((allowed) => allowed === payload[key])) {
+      issues.push({ path: `payload.${key}`, message: `${JSON.stringify(payload[key])} is not one of: ${field.values.map((v) => JSON.stringify(v)).join(", ")}` });
     } else {
       value[key] = payload[key] as Primitive;
     }
@@ -470,6 +499,7 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
     }
     if (next.nodeType === "resume" && entry.nodeType !== "wait") add(`trace[${i + 1}]`, "a resumption must follow a suspension");
   });
+  trace.forEach((entry, i) => checkRetryEntry(nodes, entry, trace[i - 1], `trace[${i}]`, add));
   const last = trace.at(-1)!;
   if (last.nodeType !== "wait" || last.nodeId !== cp.waitingAt) add(`trace[${trace.length - 1}]`, `the trace must end with the suspension at "${cp.waitingAt}"`);
 
@@ -494,15 +524,19 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
   for (const key of Object.keys(system.input)) {
     if (!Object.hasOwn(cp.run.input, key)) add(`run.input.${key}`, `the resolved input has no value for "${key}"`);
   }
-  for (const op of Object.keys(cp.run.mocks)) {
-    if (!system.operations.some((o) => o.id === op)) add(`run.mocks.${op}`, `unknown operation "${op}"`);
-  }
+  for (const issue of checkScenarioMocks(system, cp.run.mocks)) add(`run.${issue.path}`, issue.message);
 
-  // Invocation counters and latest responses must match the service calls in the trace.
+  // Invocation counters and latest responses must match the service calls in the trace,
+  // and every recorded response must satisfy its contract: a checkpoint must not be a way
+  // to feed the workflow a response that no scenario could have mocked.
   const calls = new Map<string, Extract<TraceEntry, { nodeType: "service" }>[]>();
-  for (const entry of trace) {
-    if (entry.nodeType === "service") calls.set(entry.operation.id, [...(calls.get(entry.operation.id) ?? []), entry]);
-  }
+  trace.forEach((entry, i) => {
+    if (entry.nodeType !== "service") return;
+    calls.set(entry.operation.id, [...(calls.get(entry.operation.id) ?? []), entry]);
+    const operation = system.operations.find((o) => o.id === entry.operation.id);
+    if (!operation) return; // reported by the node checks
+    for (const issue of checkResponse(operation, entry.response)) add(`trace[${i}].response${issue.path ? `.${issue.path}` : ""}`, issue.message);
+  });
   for (const op of new Set([...calls.keys(), ...Object.keys(cp.invocations)])) {
     const made = calls.get(op) ?? [];
     if ((cp.invocations[op] ?? 0) !== made.length) add(`invocations.${op}`, `the trace records ${made.length} calls, not ${cp.invocations[op] ?? 0}`);
@@ -527,7 +561,43 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
   return issues;
 }
 
-function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
+/**
+ * A service entry's retry fields and transition must be exactly what the engine would
+ * have recorded: attempts count up within one visit, a retry only follows a retryable
+ * status with attempts left, and "exhausted" marks the last retryable attempt.
+ */
+function checkRetryEntry(
+  nodes: Map<string, Node>,
+  entry: TraceEntry,
+  previous: TraceEntry | undefined,
+  at: string,
+  add: (path: string, message: string) => void,
+): void {
+  const node = nodes.get(entry.nodeId);
+  if (entry.nodeType !== "service" || node?.type !== "service") {
+    if (entry.transition?.via === "retry") add(`${at}.transition`, "only a service node with a retry policy can retry");
+    return;
+  }
+  if (!node.retry) {
+    if (entry.retry) add(`${at}.retry`, `"${node.id}" has no retry policy`);
+    if (entry.transition?.via === "retry") add(`${at}.transition`, `"${node.id}" has no retry policy`);
+    return;
+  }
+  if (!entry.retry) return add(`${at}.retry`, `"${node.id}" has a retry policy, so every call records its attempt`);
+  const expected = retryAttempt(previous, node);
+  const { attempt, maxAttempts, exhausted } = entry.retry;
+  if (attempt !== expected) add(`${at}.retry.attempt`, `expected attempt ${expected} of this visit, got ${attempt}`);
+  if (maxAttempts !== node.retry.maxAttempts) add(`${at}.retry.maxAttempts`, `"${node.id}" allows ${node.retry.maxAttempts} attempts, not ${maxAttempts}`);
+  const retryable = node.retry.on.includes(entry.response.status as string);
+  const again = retryable && attempt < node.retry.maxAttempts;
+  if (exhausted !== (retryable && !again)) add(`${at}.retry.exhausted`, `should be ${retryable && !again}`);
+  const via = entry.transition?.via;
+  if (via !== (again ? "retry" : "next") || entry.transition?.to !== (again ? node.id : node.next)) {
+    add(`${at}.transition`, again ? `status "${String(entry.response.status)}" with attempts left must retry "${node.id}"` : `must continue to "${node.next}"`);
+  }
+}
+
+function executeNode(node: Node, ctx: Context, step: number, attempt: number): TraceEntry {
   const common = {
     step,
     nodeId: node.id,
@@ -539,72 +609,27 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
     case "trigger":
       return { ...common, nodeType: "trigger", stateChanges: [], transition: { via: "next", to: node.next } };
 
-    case "service":
-      return { ...common, ...executeService(node, ctx), stateChanges: [], transition: { via: "next", to: node.next } };
-
-    case "decision": {
-      const { op } = node.condition;
-      // "hasType" inspects the left reference without requiring it to exist or be primitive.
-      const left = op === "hasType" ? resolveTypedOperand(node.condition.left, ctx) : resolveOperand(node.condition.left, ctx);
-      const right = resolveOperand(node.condition.right, ctx);
-      const result = op === "hasType" ? left.type === right.value : compare(op, left.value, right.value);
+    case "service": {
+      const call = executeService(node, ctx);
+      if (!node.retry) return { ...common, ...call, stateChanges: [], transition: { via: "next", to: node.next } };
+      // The contract guarantees a declared status (validation requires statuses for a retry).
+      const retryable = node.retry.on.includes(call.response.status as string);
+      const again = retryable && attempt < node.retry.maxAttempts;
       return {
         ...common,
-        nodeType: "decision",
-        left,
-        op: node.condition.op,
-        right,
-        result,
+        ...call,
+        retry: { attempt, maxAttempts: node.retry.maxAttempts, exhausted: retryable && !again },
         stateChanges: [],
-        transition: result ? { via: "onTrue", to: node.onTrue } : { via: "onFalse", to: node.onFalse },
+        transition: again ? { via: "retry", to: node.id } : { via: "next", to: node.next },
       };
     }
 
-    case "action": {
-      const args = node.args.map((source) => resolveOperand(source, ctx));
-      const numbers = args.map((arg, i) => {
-        if (!Number.isSafeInteger(arg.value)) {
-          throw new RunError(
-            "TYPE_MISMATCH",
-            `Action "${node.action}" argument ${i + 1} (${describeOperand(arg)}) must be a safe integer.`,
-          );
-        }
-        return arg.value as number;
-      });
-      const result = ACTION_IMPLEMENTATIONS[node.action](numbers);
-      if (!Number.isSafeInteger(result)) {
-        throw new RunError(
-          "UNSAFE_ARITHMETIC",
-          `Action "${node.action}" produced ${result}, which is outside the safe integer range.`,
-        );
-      }
-      const stateChanges = writeState(ctx, { [node.assignTo]: result });
-      return {
-        ...common,
-        nodeType: "action",
-        action: node.action,
-        args,
-        result,
-        assignTo: node.assignTo,
-        stateChanges,
-        transition: { via: "next", to: node.next },
-      };
-    }
+    case "decision":
+      return { ...common, ...executeDecision(node, ctx), stateChanges: [] };
 
     case "stateUpdate": {
-      // Resolve everything before writing so a failure leaves state untouched.
-      const values: State = {};
-      for (const [key, source] of Object.entries(node.set)) {
-        const { value } = resolveOperand(source, ctx);
-        if (Array.isArray(value)) throw new RunError("TYPE_MISMATCH", `Cannot assign an array to state key "${key}".`);
-        values[key] = value;
-      }
-      return {
-        ...common,
-        nodeType: "stateUpdate",
-        stateChanges: writeState(ctx, values),
-        transition: { via: "next", to: node.next },
-      };
+      const { values, stateChanges } = applySet(node.set, ctx);
+      return { ...common, nodeType: "stateUpdate", values, stateChanges, transition: { via: "next", to: node.next } };
     }
 
     case "wait": {
@@ -623,9 +648,124 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
         }
         reason = operand.value;
       }
-      return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
+      if (!node.set) return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
+      const { values, stateChanges } = applySet(node.set, ctx);
+      return { ...common, nodeType: "outcome", result: node.result, reason, values, stateChanges, transition: null };
     }
   }
+}
+
+/** Resolve every value of a `set` first, then write them: a failure leaves state untouched. */
+function applySet(set: Record<string, ValueSource>, ctx: Context): { values: Record<string, Operand>; stateChanges: StateChange[] } {
+  const values: Record<string, Operand> = {};
+  const written: State = {};
+  for (const [key, source] of Object.entries(set)) {
+    const operand = resolveOperand(source, ctx);
+    if (Array.isArray(operand.value)) throw new RunError("TYPE_MISMATCH", `Cannot assign an array to state key "${key}".`);
+    values[key] = operand;
+    written[key] = operand.value;
+  }
+  return { values, stateChanges: writeState(ctx, written) };
+}
+
+function executeDecision(node: NodeOfType<"decision">, ctx: Context) {
+  switch (decisionForm(node)) {
+    case "binary": {
+      const condition = evaluateCondition(node.condition!, ctx);
+      return {
+        nodeType: "decision" as const,
+        form: "binary" as const,
+        condition,
+        result: condition.result,
+        transition: condition.result ? { via: "onTrue" as const, to: node.onTrue! } : { via: "onFalse" as const, to: node.onFalse! },
+      };
+    }
+    case "match": {
+      const ref = node.match!.ref;
+      const found = lookupReference(ref, ctx);
+      const cases = node.cases!;
+      let matched: number | "otherwise";
+      let value: Operand & { missing?: true };
+      if (!found.exists) {
+        // Absent is never a value. Only an optional field may be absent (validation makes
+        // sure a "missing" case or "otherwise" handles it); anything else is a modelling error.
+        const missingCase = cases.findIndex((c) => c.missing);
+        if (missingCase < 0 && !matchDomain(ctx.system, ref).mayBeMissing) resolveReference(ref, ctx); // throws, explaining why
+        matched = missingCase >= 0 ? missingCase : "otherwise";
+        value = { ref, value: null, missing: true };
+      } else {
+        const resolved = resolveReference(ref, ctx);
+        value = { ref, value: resolved };
+        const index = cases.findIndex((c) => !c.missing && (Array.isArray(c.is) ? c.is : [c.is]).some((v) => v === resolved));
+        matched = index >= 0 ? index : "otherwise";
+      }
+      if (matched === "otherwise" && !node.otherwise) {
+        // Unreachable for a valid definition with contract-checked data; kept as a guard.
+        throw new RunError("INVALID_REFERENCE", `No case of "${node.label}" matches ${describeOperand(value)}, and it has no "otherwise".`);
+      }
+      return {
+        nodeType: "decision" as const,
+        form: "match" as const,
+        value,
+        matched,
+        transition: matched === "otherwise" ? { via: "otherwise" as const, to: node.otherwise!.to } : { via: "case" as const, to: cases[matched]!.to, index: matched },
+      };
+    }
+    case "rules": {
+      const tried: Array<{ index: number; condition: EvaluatedCondition; result: boolean }> = [];
+      let matched: number | "otherwise" = "otherwise";
+      for (const [index, rule] of node.rules!.entries()) {
+        const condition = evaluateCondition(rule.when, ctx);
+        tried.push({ index, condition, result: condition.result });
+        if (condition.result) {
+          matched = index;
+          break;
+        }
+      }
+      return {
+        nodeType: "decision" as const,
+        form: "rules" as const,
+        rules: tried,
+        matched,
+        transition:
+          matched === "otherwise" ? { via: "otherwise" as const, to: node.otherwise!.to } : { via: "rule" as const, to: node.rules![matched]!.to, index: matched },
+      };
+    }
+  }
+}
+
+/**
+ * Evaluate a condition left to right. "all" stops at the first false part and "any" at
+ * the first true part; the parts not evaluated are recorded as such, so a later part may
+ * safely read something an earlier part checked (e.g. a field present only for one status).
+ */
+function evaluateCondition(condition: Condition, ctx: Context): EvaluatedCondition & { evaluated: true } {
+  if ("all" in condition || "any" in condition) {
+    const isAll = "all" in condition;
+    const parts = isAll ? condition.all : condition.any;
+    const evaluated: EvaluatedCondition[] = [];
+    let result = isAll;
+    for (const part of parts) {
+      if (result !== isAll) {
+        evaluated.push({ evaluated: false, condition: part });
+        continue;
+      }
+      const e = evaluateCondition(part, ctx);
+      evaluated.push(e);
+      if (e.result !== isAll) result = e.result;
+    }
+    return isAll ? { evaluated: true, all: evaluated, result } : { evaluated: true, any: evaluated, result };
+  }
+  if ("not" in condition) {
+    const inner = evaluateCondition(condition.not, ctx);
+    return { evaluated: true, not: inner, result: !inner.result };
+  }
+  const { op } = condition;
+  // "hasType" inspects the left reference without requiring it to exist or be primitive.
+  const left = op === "hasType" ? resolveTypedOperand(condition.left, ctx) : resolveOperand(condition.left, ctx);
+  const right = resolveOperand(condition.right, ctx);
+  const result = op === "hasType" ? left.type === right.value : compare(op, left.value, right.value);
+  return { evaluated: true, left, op, right, result };
 }
 
 function executeService(node: NodeOfType<"service">, ctx: Context) {
@@ -633,6 +773,16 @@ function executeService(node: NodeOfType<"service">, ctx: Context) {
   // Resolve the request first: a request that cannot be resolved is a definition error,
   // and it neither counts as a call nor consumes a mocked response.
   const request = node.request ? resolveRequest(node.request, ctx) : undefined;
+  for (const [field, operand] of Object.entries(request ?? {})) {
+    const spec = operation.request?.[field];
+    const problem = spec ? checkFieldValue(spec, operand.value) : null;
+    if (problem) {
+      throw new RunError(
+        "CONTRACT_VIOLATION",
+        `Request field "${field}" of "${operation.id}" (${describeOperand(operand)}) breaks the operation's contract: ${problem}.`,
+      );
+    }
+  }
 
   const invocation = (ctx.invocations.get(operation.id) ?? 0) + 1;
   const mock = Object.hasOwn(ctx.mocks, operation.id) ? ctx.mocks[operation.id]! : undefined;
@@ -640,7 +790,7 @@ function executeService(node: NodeOfType<"service">, ctx: Context) {
   let responseSource: "default" | "scenario" | "sequence";
   let sequenceLength: number | undefined;
   if (mock === undefined) {
-    selected = operation.response as JsonObject;
+    selected = operation.default as JsonObject;
     responseSource = "default";
   } else if (Array.isArray(mock)) {
     // Never repeat the last entry or fall back to the default: running out is a gap in
@@ -695,19 +845,57 @@ function writeState(ctx: Context, values: State): StateChange[] {
 
 function resolveOperand(source: ValueSource | { value: Primitive[] }, ctx: Context): Operand {
   if ("value" in source) return { value: source.value };
-  return { ref: source.ref, value: resolveReference(source.ref, ctx) };
+  if ("ref" in source) return { ref: source.ref, value: resolveReference(source.ref, ctx) };
+  return compute(source, ctx);
+}
+
+/**
+ * A computed value: resolve the arguments left to right, require safe integers, apply
+ * the function, and require a safe integer result. The operand records the whole tree.
+ */
+function compute(source: ComputedValue, ctx: Context): Operand {
+  const fn = computedFunction(source)!;
+  const args = computedArgs(source).map((arg) => resolveOperand(arg, ctx));
+  const numbers = args.map((arg, i) => {
+    if (!Number.isSafeInteger(arg.value)) {
+      throw new RunError("TYPE_MISMATCH", `"${fn}" argument ${i + 1} (${describeOperand(arg)}) must be a safe integer.`);
+    }
+    return arg.value as number;
+  });
+  const value = FUNCTION_IMPLEMENTATIONS[fn](numbers);
+  if (!Number.isSafeInteger(value)) {
+    throw new RunError("UNSAFE_ARITHMETIC", `"${fn}" of ${numbers.join(" and ")} is ${value}, which is outside the safe integer range.`);
+  }
+  return { fn, args, value };
 }
 
 /** Resolve "<scope>.<path>" to a primitive, following own properties only. */
 function resolveReference(ref: string, ctx: Context): Primitive {
   const found = lookupReference(ref, ctx);
   if (!found.exists) {
-    throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: "${found.missingSegment}" does not exist.`);
+    throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: ${describeMissing(ref, found.missingSegment, ctx)}`);
   }
   if (found.value !== null && typeof found.value === "object") {
     throw new RunError("TYPE_MISMATCH", `Reference "${ref}" resolved to an object or array, not a primitive value.`);
   }
   return found.value as Primitive;
+}
+
+/** Why a reference found nothing: for a response field, in terms of the contract. */
+function describeMissing(ref: string, missingSegment: string, ctx: Context): string {
+  const [scope, operationId, field] = ref.split(".");
+  if (scope === "responses" && field !== undefined) {
+    const operation = ctx.system.operations.find((o) => o.id === operationId);
+    const declared = operation ? findResponseField(operation, field) : undefined;
+    const status = ctx.responses.get(operationId!)?.status;
+    if (declared && declared.statuses !== "all" && !declared.statuses.includes(String(status))) {
+      return `"${field}" is only part of a "${operationId}" response with status ${declared.statuses.map((s) => `"${s}"`).join(" or ")}, and the latest response has status ${JSON.stringify(status)}. Route on the status before reading it.`;
+    }
+    if (declared?.spec.optional) {
+      return `the optional field "${field}" is absent from the latest "${operationId}" response. Check for it first (a "missing" match case, or hasType "missing").`;
+    }
+  }
+  return `"${missingSegment}" does not exist.`;
 }
 
 /**
@@ -717,7 +905,10 @@ function resolveReference(ref: string, ctx: Context): Primitive {
  * because that is a definition mistake, not data.
  */
 function resolveTypedOperand(source: ValueSource, ctx: Context): Operand & { type: ResolvedType } {
-  if ("value" in source) return { value: source.value, type: typeOf(source.value) }; // rejected by validation
+  if (!("ref" in source)) {
+    const operand = resolveOperand(source, ctx); // rejected by validation
+    return { ...operand, type: typeOf(operand.value as JsonValue) };
+  }
   const found = lookupReference(source.ref, ctx);
   if (!found.exists) return { ref: source.ref, value: null, type: "missing" };
   const type = typeOf(found.value);
@@ -844,11 +1035,7 @@ function parseScenario(
   const parsed = ScenarioRunSchema.safeParse(raw);
   const issues: ValidationIssue[] = [...unsafe, ...(parsed.success ? [] : formatZodIssues(parsed.error))];
 
-  if (parsed.success) {
-    for (const op of Object.keys(parsed.data.mocks)) {
-      if (!system.operations.some((o) => o.id === op)) issues.push({ path: `mocks.${op}`, message: `unknown operation "${op}"` });
-    }
-  }
+  if (parsed.success) issues.push(...checkScenarioMocks(system, parsed.data.mocks));
   if (issues.length > 0 || !parsed.success) {
     return { ok: false, error: { code: "INVALID_SCENARIO", message: "The scenario is invalid.", issues } };
   }
@@ -858,6 +1045,20 @@ function parseScenario(
     mocks: structuredClone(parsed.data.mocks) as Record<string, MockResponse>,
     events: structuredClone(parsed.data.events),
   };
+}
+
+/** Every mock must name a declared operation and satisfy its contract. */
+function checkScenarioMocks(system: SystemDefinition, mocks: Record<string, unknown>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const [op, mock] of Object.entries(mocks)) {
+    const operation = system.operations.find((o) => o.id === op);
+    if (!operation) {
+      issues.push({ path: `mocks.${op}`, message: `unknown operation "${op}"` });
+      continue;
+    }
+    for (const issue of checkMock(operation, mock)) issues.push({ path: joinPath(`mocks.${op}`, issue.path), message: issue.message });
+  }
+  return issues;
 }
 
 function resolveInput(system: SystemDefinition, raw: Record<string, unknown>): Resolved<{ value: ResolvedInput }> {
@@ -924,5 +1125,13 @@ export function checkExpectations(result: SimulationResult, expectation: Scenari
   const visited = new Set(result.trace.map((entry) => entry.nodeId));
   for (const id of expectation.visited ?? []) if (!visited.has(id)) failures.push(`expected node "${id}" to be visited`);
   for (const id of expectation.notVisited ?? []) if (visited.has(id)) failures.push(`expected node "${id}" not to be visited`);
+  const called = result.trace.flatMap((entry) => (entry.nodeType === "service" ? [entry.operation.id] : []));
+  for (const [op, expected] of Object.entries(expectation.calls ?? {})) {
+    const count = called.filter((id) => id === op).length;
+    if (count !== expected) failures.push(`expected ${expected} ${expected === 1 ? "call" : "calls"} to "${op}", got ${count}`);
+  }
+  if (expectation.callOrder && JSON.stringify(expectation.callOrder) !== JSON.stringify(called)) {
+    failures.push(`expected calls in order [${expectation.callOrder.join(", ")}], got [${called.join(", ")}]`);
+  }
   return failures;
 }

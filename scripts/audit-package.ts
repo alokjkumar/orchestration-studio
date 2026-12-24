@@ -45,7 +45,7 @@ try {
     /^dist\/types\/(engine|testing)\/[\w.-]+\.d\.ts$/,
     /^dist\/web\/index\.html$/,
     /^dist\/web\/assets\/[\w.-]+\.(js|css|svg|woff2?)$/,
-    /^dist\/docs\/(modelling-guide|reference)\.md$/,
+    /^dist\/docs\/(modelling-guide|reference|migration-v2)\.md$/,
     /^dist\/templates\/workspace\/(README\.md|CLAUDE\.md|gitignore|tsconfig\.json)$/,
     /^dist\/templates\/starter\/(system\.json|scenarios\.json|presentation\.json|requirements\.md|starter\.test\.ts)$/,
     new RegExp(`^dist/templates/examples/(${EXAMPLES.join("|")})/(system\\.json|scenarios\\.json|presentation\\.json|requirements\\.md|[\\w-]+\\.test\\.ts)$`),
@@ -107,7 +107,7 @@ try {
   }
 
   // 6. Version stamping and package metadata ----------------------------------------------------
-  for (const doc of ["modelling-guide.md", "reference.md"]) {
+  for (const doc of ["modelling-guide.md", "reference.md", "migration-v2.md"]) {
     if (!readFileSync(join(pkgRoot, "dist", "docs", doc), "utf8").startsWith(`<!-- Orchestration Studio ${pkg.version}.`)) problems.push(`dist/docs/${doc} is not stamped with ${pkg.version}`);
   }
   if (JSON.stringify(Object.keys(pkg.dependencies ?? {})) !== JSON.stringify(["zod"])) problems.push(`runtime dependencies must be zod only, got ${JSON.stringify(pkg.dependencies)}`);

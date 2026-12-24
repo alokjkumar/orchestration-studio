@@ -6,9 +6,10 @@
       "input": { "recipientId": "user-001", "message": "Your order has shipped.", "preferredChannel": "sms" },
       "expect": {
         "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "sms", "fallbackUsed": false, "fallbackReason": null, "reason": null },
-        "visited": ["get-preferences", "check-sms-permitted", "send-sms", "mark-delivered-sms"],
-        "notVisited": ["send-email"]
+        "state": { "deliveryChannel": "sms", "fallbackUsed": false, "fallbackReason": null },
+        "visited": ["get-preferences", "choose-channel", "send-sms", "delivered-by-sms"],
+        "notVisited": ["send-email"],
+        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 0 }
       }
     },
     {
@@ -17,9 +18,10 @@
       "input": { "recipientId": "user-001", "message": "Your receipt is ready.", "preferredChannel": "email" },
       "expect": {
         "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": false, "fallbackReason": null, "reason": null },
-        "visited": ["get-preferences", "check-email-permitted", "send-email", "mark-delivered-email"],
-        "notVisited": ["send-sms"]
+        "state": { "deliveryChannel": "email", "fallbackUsed": false, "fallbackReason": null },
+        "visited": ["get-preferences", "choose-channel", "send-email", "delivered-by-email"],
+        "notVisited": ["send-sms"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 1 }
       }
     },
     {
@@ -29,9 +31,11 @@
       "mocks": { "sendSms": { "status": "failed" } },
       "expect": {
         "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed", "reason": null },
-        "visited": ["send-sms", "check-sms-delivered", "check-email-fallback-when-sms-failed", "mark-fallback-sms-failed", "send-email", "mark-delivered-email"],
-        "notVisited": ["mark-delivered-sms"]
+        "state": { "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed" },
+        "visited": ["send-sms", "route-sms", "check-email-fallback", "fallback-sms-failed", "send-email", "delivered-by-email"],
+        "notVisited": ["delivered-by-sms"],
+        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 1 },
+        "callOrder": ["getPreferences", "sendSms", "sendEmail"]
       }
     },
     {
@@ -41,21 +45,11 @@
       "mocks": { "sendSms": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed" },
-        "visited": ["send-sms", "mark-fallback-sms-failed", "send-email"],
-        "notVisited": ["mark-delivered-sms"]
-      }
-    },
-    {
-      "name": "sms-malformed-response-email-fallback",
-      "description": "SMS gateway returns a response with no status; treated as a failed SMS and the platform falls back to email.",
-      "input": { "preferredChannel": "sms" },
-      "mocks": { "sendSms": { "messageId": "sms-0001" } },
-      "expect": {
-        "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed" },
-        "visited": ["check-sms-status-type", "mark-fallback-sms-failed", "send-email"],
-        "notVisited": ["check-sms-delivered", "mark-delivered-sms"]
+        "state": { "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed" },
+        "visited": ["send-sms", "fallback-sms-failed", "send-email"],
+        "notVisited": ["delivered-by-sms"],
+        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 1 },
+        "callOrder": ["getPreferences", "sendSms", "sendEmail"]
       }
     },
     {
@@ -68,9 +62,10 @@
       },
       "expect": {
         "outcome": { "result": "failed", "reason": "sms_failed_no_fallback" },
-        "state": { "status": "failed", "deliveryChannel": null, "fallbackUsed": false, "fallbackReason": null },
-        "visited": ["send-sms", "check-email-fallback-when-sms-failed", "fail-sms-no-fallback"],
-        "notVisited": ["mark-fallback-sms-failed", "send-email", "mark-delivered-sms", "mark-delivered-email"]
+        "state": { "deliveryChannel": null, "fallbackUsed": false, "fallbackReason": null },
+        "visited": ["send-sms", "check-email-fallback", "failed-sms-no-fallback"],
+        "notVisited": ["fallback-sms-failed", "send-email", "delivered-by-sms", "delivered-by-email"],
+        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 0 }
       }
     },
     {
@@ -83,9 +78,11 @@
       },
       "expect": {
         "outcome": { "result": "failed", "reason": "email_failed" },
-        "state": { "status": "failed", "deliveryChannel": null, "fallbackUsed": true, "fallbackReason": "sms_failed" },
-        "visited": ["send-sms", "send-email", "check-email-delivered", "fail-email"],
-        "notVisited": ["mark-delivered-sms", "mark-delivered-email"]
+        "state": { "deliveryChannel": null, "fallbackUsed": true, "fallbackReason": "sms_failed" },
+        "visited": ["send-sms", "send-email", "route-email", "failed-email"],
+        "notVisited": ["delivered-by-sms", "delivered-by-email"],
+        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 1 },
+        "callOrder": ["getPreferences", "sendSms", "sendEmail"]
       }
     },
     {
@@ -95,9 +92,10 @@
       "mocks": { "sendEmail": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "failed", "reason": "email_failed" },
-        "state": { "status": "failed", "deliveryChannel": null, "fallbackUsed": false, "fallbackReason": null },
-        "visited": ["send-email", "fail-email"],
-        "notVisited": ["send-sms", "mark-delivered-email"]
+        "state": { "deliveryChannel": null, "fallbackUsed": false, "fallbackReason": null },
+        "visited": ["send-email", "failed-email"],
+        "notVisited": ["send-sms", "delivered-by-email"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 1 }
       }
     },
     {
@@ -107,9 +105,10 @@
       "mocks": { "getPreferences": { "status": "found", "smsOptIn": false, "emailOptIn": true } },
       "expect": {
         "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_not_permitted" },
-        "visited": ["check-sms-permitted", "check-email-fallback-when-sms-not-permitted", "mark-fallback-sms-not-permitted", "send-email"],
-        "notVisited": ["send-sms"]
+        "state": { "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_not_permitted" },
+        "visited": ["choose-channel", "fallback-sms-not-permitted", "send-email"],
+        "notVisited": ["send-sms"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 1 }
       }
     },
     {
@@ -119,9 +118,10 @@
       "mocks": { "getPreferences": { "status": "found", "smsOptIn": false, "emailOptIn": false } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "no_permitted_channel" },
-        "state": { "status": "rejected", "deliveryChannel": null, "fallbackUsed": false },
-        "visited": ["check-sms-permitted", "check-email-fallback-when-sms-not-permitted", "reject-no-permitted-channel"],
-        "notVisited": ["send-sms", "send-email"]
+        "state": { "deliveryChannel": null, "fallbackUsed": false },
+        "visited": ["choose-channel", "rejected-no-permitted-channel"],
+        "notVisited": ["send-sms", "send-email"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {
@@ -131,9 +131,10 @@
       "mocks": { "getPreferences": { "status": "found", "smsOptIn": true, "emailOptIn": false } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "no_permitted_channel" },
-        "state": { "status": "rejected", "deliveryChannel": null, "fallbackUsed": false },
-        "visited": ["check-email-permitted", "reject-no-permitted-channel"],
-        "notVisited": ["send-sms", "send-email"]
+        "state": { "deliveryChannel": null, "fallbackUsed": false },
+        "visited": ["choose-channel", "rejected-no-permitted-channel"],
+        "notVisited": ["send-sms", "send-email"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {
@@ -142,20 +143,10 @@
       "mocks": { "getPreferences": { "status": "unavailable" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "preferences_unavailable" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "visited": ["get-preferences", "check-preferences-found", "reject-preferences-unavailable"],
-        "notVisited": ["check-sms-opt-in-type", "send-sms", "send-email"]
-      }
-    },
-    {
-      "name": "preferences-malformed",
-      "description": "The preference service returns an opt-in that is not a yes/no value. Consent cannot be confirmed, so the request is rejected.",
-      "mocks": { "getPreferences": { "status": "found", "smsOptIn": "yes", "emailOptIn": true } },
-      "expect": {
-        "outcome": { "result": "rejected", "reason": "preferences_unavailable" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "visited": ["check-sms-opt-in-type", "reject-preferences-unavailable"],
-        "notVisited": ["route-preferred-channel", "send-sms", "send-email"]
+        "state": { "deliveryChannel": null },
+        "visited": ["get-preferences", "route-preferences", "rejected-preferences-unavailable"],
+        "notVisited": ["choose-channel", "send-sms", "send-email"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {
@@ -165,9 +156,10 @@
       "mocks": { "getPreferences": { "status": "not_found" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "recipient_not_found" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "visited": ["get-preferences", "check-recipient-known"],
-        "notVisited": ["check-preferences-found", "send-sms", "send-email"]
+        "state": { "deliveryChannel": null },
+        "visited": ["get-preferences", "route-preferences"],
+        "notVisited": ["send-sms", "send-email"],
+        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {
@@ -176,8 +168,9 @@
       "input": { "preferredChannel": "push" },
       "expect": {
         "outcome": { "result": "rejected", "reason": "unsupported_channel" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "notVisited": ["get-preferences", "send-sms", "send-email"]
+        "state": { "deliveryChannel": null },
+        "notVisited": ["get-preferences", "send-sms", "send-email"],
+        "calls": { "getPreferences": 0, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {
@@ -186,8 +179,9 @@
       "input": { "message": "" },
       "expect": {
         "outcome": { "result": "rejected", "reason": "empty_message" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "notVisited": ["check-channel", "get-preferences", "send-sms", "send-email"]
+        "state": { "deliveryChannel": null },
+        "notVisited": ["get-preferences", "send-sms", "send-email"],
+        "calls": { "getPreferences": 0, "sendSms": 0, "sendEmail": 0 }
       }
     },
     {

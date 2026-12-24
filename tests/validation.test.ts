@@ -46,7 +46,7 @@ describe("malformed system definitions", () => {
   it("rejects duplicate component and operation ids", () => {
     const def = minimalSystem();
     def.components.push({ id: "svc", label: "Again" });
-    def.operations.push({ id: "lookup", component: "svc", label: "Again", response: {} });
+    def.operations.push({ id: "lookup", component: "svc", label: "Again", response: {}, default: {} });
     const errors = errorsFor(def);
     expect(errors).toContain('components: duplicate component id "svc"');
     expect(errors).toContain('operations: duplicate operation id "lookup"');
@@ -70,15 +70,38 @@ describe("malformed system definitions", () => {
     expect(errorsFor(def).join()).toContain('unsupported operator "contains"');
   });
 
-  it("rejects unsupported actions and wrong arity", () => {
+  it("rejects unsupported functions and wrong arity in computed values", () => {
     const def = minimalSystem();
     def.nodes[0].next = "act";
-    def.nodes.push({ id: "act", type: "action", label: "Act", action: "multiply", args: [], assignTo: "counter", next: "check" });
-    expect(errorsFor(def).join()).toContain('unsupported action "multiply"');
+    def.nodes.push({ id: "act", type: "stateUpdate", label: "Act", set: { counter: { multiply: [{ value: 1 }, { value: 2 }] } }, next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4].set.counter: unsupported function "multiply"; a value is { "ref": "<scope>.<path>" }, { "value": <string | number | boolean | null> } or a computation { "add": [<value>, <value>] } / { "subtract": [<value>, <value>] }',
+    ]);
 
-    def.nodes.at(-1).action = "add";
-    def.nodes.at(-1).args = [{ value: 1 }];
-    expect(errorsFor(def).join()).toContain('action "add" takes 2 arguments (got 1)');
+    def.nodes.at(-1).set.counter = { add: [{ value: 1 }] };
+    expect(errorsFor(def)).toContain('nodes[4].set.counter.add: "add" takes 2 values (got 1)');
+    def.nodes.at(-1).set.counter = { add: [{ value: 1 }, { value: 1 }], ref: "state.counter" };
+    expect(errorsFor(def).join()).toContain('mixes "ref" and "add"');
+  });
+
+  it("checks the arguments of a computation where their type is known", () => {
+    const def = minimalSystem();
+    def.input.name = { type: "string", label: "Name" };
+    def.nodes[0].next = "act";
+    def.nodes.push({ id: "act", type: "stateUpdate", label: "Act", set: { counter: { add: [{ ref: "input.name" }, { value: "1" }] } }, next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4] (act).set.counter.add[0]: "add" needs integers, but "input.name" is a string',
+      'nodes[4] (act).set.counter.add[1]: "add" needs safe integers; got "1"',
+    ]);
+  });
+
+  it("explains how to migrate a format-1 action node", () => {
+    const def = minimalSystem();
+    def.nodes[0].next = "act";
+    def.nodes.push({ id: "act", type: "action", label: "Act", action: "subtract", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4] (act): the "action" node type was removed in format 2. Use a "stateUpdate" with a computed value: "set": { "counter": { "subtract": [{"ref":"state.counter"},{"value":1}] } }, or compute it where it is used. See "Migrating from format 1" in the reference.',
+    ]);
   });
 
   it("rejects unknown keys (typos) on nodes", () => {
@@ -206,9 +229,9 @@ describe("references and state", () => {
 
   it("rejects reserved keys anywhere in the definition", () => {
     const def = JSON.parse(
-      JSON.stringify(minimalSystem()).replace('"response":{"value":1}', '"response":{"__proto__":{"polluted":true}}'),
+      JSON.stringify(minimalSystem()).replace('"default":{"value":1}', '"default":{"__proto__":{"polluted":true}}'),
     );
-    expect(errorsFor(def)).toContain('operations[0].response.__proto__: reserved key "__proto__" is not allowed');
+    expect(errorsFor(def)).toContain('operations[0].default.__proto__: reserved key "__proto__" is not allowed');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
@@ -296,6 +319,23 @@ describe("scenario files", () => {
     expect(messages).toContain('unknown node "gone"');
   });
 
+  it("rejects unknown operations in call expectations", () => {
+    const result = validateScenarioFile(
+      system,
+      scenario({ outcome: { result: "accepted" }, calls: { chargeCard: 1, getBalance: -1 }, callOrder: ["getBalance", "refund"] }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.map((e) => e.path)).toEqual(expect.arrayContaining(["scenarios[0].expect.calls.getBalance"]));
+    const ok = validateScenarioFile(system, scenario({ outcome: { result: "accepted" }, calls: { chargeCard: 1 }, callOrder: ["refund"] }));
+    expect(ok.ok).toBe(false);
+    if (ok.ok) return;
+    expect(ok.errors).toEqual([
+      { path: "scenarios[0] (s).expect.calls.chargeCard", message: 'unknown operation "chargeCard"' },
+      { path: "scenarios[0] (s).expect.callOrder[0]", message: 'unknown operation "refund"' },
+    ]);
+  });
+
   it("rejects unknown mock operations, outcome results and error codes", () => {
     const result = validateScenarioFile(
       system,
@@ -375,5 +415,157 @@ describe("events and wait nodes", () => {
     expect(file({}).ok).toBe(false);
     expect(file({ error: { code: "UNEXPECTED_EVENT" }, suspended: { node: "wait" } }).ok).toBe(false);
     expect(file({ error: { code: "STALE_CHECKPOINT" } }).ok).toBe(true);
+  });
+});
+
+describe("service contracts", () => {
+  /** minimalSystem with a "score" operation: status ok (riskScore 0–100, optional note) or unavailable. */
+  function contractSystem(): any {
+    const def = minimalSystem();
+    def.operations = [
+      {
+        id: "score",
+        component: "svc",
+        label: "Score",
+        request: { amount: { type: "integer", min: 1 }, channel: { type: "string", values: ["web", "app"], optional: true } },
+        response: {
+          fields: { traceId: { type: "string" } },
+          status: {
+            ok: { label: "Scored", fields: { riskScore: { type: "number", min: 0, max: 100 }, note: { type: "string", optional: true } } },
+            unavailable: {},
+          },
+        },
+        default: { status: "ok", traceId: "t-1", riskScore: 20 },
+      },
+    ];
+    def.input.amount = { type: "integer", label: "Amount", default: 10 };
+    def.nodes[0].next = "call";
+    def.nodes.push({ id: "call", type: "service", label: "Call", target: "svc", operation: "score", request: { amount: { ref: "input.amount" } }, next: "check" });
+    return def;
+  }
+
+  it("accepts a well-formed contract", () => {
+    expect(validateSystem(contractSystem()).ok).toBe(true);
+  });
+
+  it("requires a contract and a default response", () => {
+    const def = minimalSystem();
+    delete def.operations[0].default;
+    def.operations[0].response = { value: 1 };
+    expect(errorsFor(def)).toEqual([
+      'operations[0].response: this is a format-1 example response. Rename it to "default" and declare the response contract in "response" ({ "fields": { ... } } and/or { "status": { ... } }). See "Migrating from format 1" in the reference.',
+    ]);
+    const noDefault = minimalSystem();
+    delete noDefault.operations[0].default;
+    expect(errorsFor(noDefault).join()).toContain("operations[0].default");
+  });
+
+  it("rejects malformed field specs, with their location", () => {
+    const cases: Array<[object, string]> = [
+      [{ type: "date" }, "unsupported field type"],
+      [{ type: "string", min: 1 }, '"min" and "max" apply only to integer and number fields'],
+      [{ type: "integer", min: 5, max: 1 }, "min 5 is greater than max 1"],
+      [{ type: "integer", values: [1, "2"] }, '"2" is not a valid integer'],
+      [{ type: "integer", values: [1, 1] }, "duplicate value 1"],
+      [{ type: "integer", values: [9], max: 5 }, "9 is above max 5"],
+      [{ type: "string", colour: "red" }, "colour"],
+    ];
+    for (const [spec, message] of cases) {
+      const def = contractSystem();
+      def.operations[0].response.fields.traceId = spec;
+      expect(errorsFor(def).join("\n"), JSON.stringify(spec)).toContain(message);
+    }
+  });
+
+  it("rejects fields declared twice and a status declared as a field", () => {
+    const def = contractSystem();
+    def.operations[0].response.status.unavailable.fields = { traceId: { type: "string" } };
+    expect(errorsFor(def)).toContain('operations[0].response.status.unavailable.fields.traceId: field "traceId" is already a shared response field');
+    const status = contractSystem();
+    status.operations[0].response.fields.status = { type: "string" };
+    expect(errorsFor(status)).toContain('operations[0].response.fields.status: "status" is declared by the response\'s "status" variants');
+  });
+
+  it("checks the default response against the contract", () => {
+    const def = contractSystem();
+    def.operations[0].default = { status: "ok", traceId: "t", riskScore: 120, extra: 1 };
+    expect(errorsFor(def)).toEqual([
+      'operations[0] (score).default.extra: field "extra" is not declared in the contract of "score"',
+      "operations[0] (score).default.riskScore: 120 is above the maximum 100",
+    ]);
+  });
+
+  it("checks requests against the request contract before running", () => {
+    const missing = contractSystem();
+    delete nodeById(missing, "call").request;
+    expect(errorsFor(missing)).toEqual(['nodes[4] (call).request: required request field "amount" of "score" is missing']);
+
+    const unknown = contractSystem();
+    nodeById(unknown, "call").request.colour = { value: "red" };
+    expect(errorsFor(unknown)).toEqual(['nodes[4] (call).request.colour: "score" declares no request field "colour"']);
+
+    const literal = contractSystem();
+    nodeById(literal, "call").request.channel = { value: "fax" };
+    expect(errorsFor(literal)).toEqual(['nodes[4] (call).request.channel: "fax" is not one of: "web", "app"']);
+
+    const typed = contractSystem();
+    typed.input.label = { type: "string", label: "Label", default: "x" };
+    nodeById(typed, "call").request.amount = { ref: "input.label" };
+    expect(errorsFor(typed)).toEqual(['nodes[4] (call).request.amount: "input.label" is a string, but "score" expects an integer']);
+
+    const noRequest = minimalSystem();
+    noRequest.nodes[0].next = "call";
+    noRequest.nodes.push({ id: "call", type: "service", label: "Call", target: "svc", operation: "lookup", request: { x: { value: 1 } }, next: "check" });
+    expect(errorsFor(noRequest)).toEqual([
+      'nodes[4] (call).request: operation "lookup" declares no request; remove "request" or declare one in the operation\'s contract',
+    ]);
+  });
+
+  it("only allows references to declared response fields", () => {
+    const def = contractSystem();
+    def.nodes[1].condition.left = { ref: "responses.score.risk" };
+    expect(errorsFor(def)).toEqual(['nodes[1] (check).condition.left: the contract of "score" declares no response field "risk"']);
+    for (const ref of ["responses.score.status", "responses.score.traceId", "responses.score.riskScore", "responses.score.note"]) {
+      const ok = contractSystem();
+      ok.nodes[1].condition = { left: { ref }, op: "hasType", right: { value: "string" } };
+      expect(validateSystem(ok).ok, ref).toBe(true);
+    }
+  });
+
+  it("checks every scenario mock and sequence entry against the contract, with its location", () => {
+    const validation = validateSystem(contractSystem());
+    if (!validation.ok) throw new Error("fixture invalid");
+    const result = validateScenarioFile(validation.system, {
+      scenarios: [
+        { name: "bad-fixed", mocks: { score: { status: "ok", traceId: "t", riskScore: "85" } }, expect: { outcome: { result: "yes" } } },
+        { name: "bad-sequence", mocks: { score: [{ status: "unavailable", traceId: "t" }, { status: "degraded", traceId: "t" }] }, expect: { outcome: { result: "yes" } } },
+        { name: "variant", mocks: { score: { status: "unavailable", traceId: "t", riskScore: 5 } }, expect: { outcome: { result: "yes" } } },
+        { name: "fine", mocks: { score: [{ status: "unavailable", traceId: "t" }, { status: "ok", traceId: "t", riskScore: 0, note: "n" }] }, expect: { outcome: { result: "yes" } } },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toEqual([
+      { path: "scenarios[0] (bad-fixed).mocks.score.riskScore", message: 'expected number, got "85"' },
+      { path: "scenarios[1] (bad-sequence).mocks.score[1].status", message: '"degraded" is not a declared status; expected one of: ok, unavailable' },
+      { path: "scenarios[2] (variant).mocks.score.riskScore", message: 'field "riskScore" is only part of a response with status "ok"' },
+    ]);
+  });
+
+  it("rejects a mock that breaks the contract as INVALID_SCENARIO before running", () => {
+    const result = simulate(contractSystem(), { mocks: { score: [{ status: "ok", traceId: "t" }] } });
+    expect(result.status === "error" && result.error).toMatchObject({
+      code: "INVALID_SCENARIO",
+      issues: [{ path: "mocks.score[0].riskScore", message: 'required field "riskScore" is missing (status "ok")' }],
+    });
+    expect(result.trace).toEqual([]);
+  });
+
+  it("restricts event payload fields to their declared values", () => {
+    const def = minimalSystem();
+    def.events = [{ id: "verified", label: "Verified", payload: { outcome: { type: "string", label: "Outcome", values: ["verified", 3], default: "maybe" } } }];
+    const errors = errorsFor(def);
+    expect(errors).toContain('events[0].payload.outcome.values[1]: 3 is not a valid string');
+    expect(errors).toContain('events[0].payload.outcome.default: default "maybe" is not one of the declared values');
   });
 });

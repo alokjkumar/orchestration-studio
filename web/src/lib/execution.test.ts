@@ -31,7 +31,7 @@ describe("mapExecution", () => {
 
   it("marks the node where an engine error occurred", () => {
     const broken = referenceRaw();
-    broken.nodes.find((n: any) => n.id === "record-balance").set.availableBalance = { ref: "responses.getBalance.missing" };
+    broken.nodes.find((n: any) => n.id === "record-balance").set.availableBalance = { ref: "responses.reserveFunds.reservationId" }; // not called yet
     const result = simulate(broken, {});
     const overlay = mapExecution(result);
     expect(result.status).toBe("error");
@@ -48,7 +48,7 @@ describe("mapExecution", () => {
       initialState: { counter: 0 },
       nodes: [
         { id: "start", type: "trigger", label: "Start", next: "inc" },
-        { id: "inc", type: "action", label: "Inc", action: "add", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "more" },
+        { id: "inc", type: "stateUpdate", label: "Inc", set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } }, next: "more" },
         { id: "more", type: "decision", label: "More?", condition: { left: { ref: "state.counter" }, op: "lt", right: { value: 3 } }, onTrue: "inc", onFalse: "end" },
         { id: "end", type: "outcome", label: "End", result: "done" },
       ],

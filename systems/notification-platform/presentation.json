@@ -1,58 +1,34 @@
 {
   "subprocesses": [
     {
-      "id": "validate-request",
-      "label": "Validate request",
-      "description": "The message must not be empty and the channel must be SMS or email.",
-      "nodes": ["check-message", "check-channel", "reject-empty-message", "reject-unsupported-channel"],
-      "exits": [{ "to": "rejected", "label": "Invalid request" }]
-    },
-    {
       "id": "load-preferences",
       "label": "Load communication preferences",
-      "description": "The recipient must be known and their channel opt-ins readable.",
-      "nodes": [
-        "get-preferences",
-        "check-preferences-status-type",
-        "check-recipient-known",
-        "check-preferences-found",
-        "check-sms-opt-in-type",
-        "check-email-opt-in-type",
-        "reject-recipient-not-found",
-        "reject-preferences-unavailable"
-      ],
-      "exits": [{ "to": "rejected", "label": "Recipient unknown or preferences unavailable" }]
+      "description": "The recipient must be known and the Preference Service available.",
+      "nodes": ["get-preferences", "route-preferences"],
+      "exits": [
+        { "to": "choose-channel", "label": "Preferences found" },
+        { "to": "rejected-recipient-not-found", "label": "Recipient unknown" },
+        { "to": "rejected-preferences-unavailable", "label": "Preferences unavailable" }
+      ]
     },
     {
-      "id": "attempt-sms",
+      "id": "deliver-sms",
       "label": "Deliver by SMS",
-      "description": "Send by SMS if the recipient opted in. If SMS is not permitted or fails, fall back to email when the recipient opted into email.",
-      "nodes": [
-        "check-sms-permitted",
-        "send-sms",
-        "check-sms-status-type",
-        "check-sms-delivered",
-        "mark-delivered-sms",
-        "check-email-fallback-when-sms-not-permitted",
-        "mark-fallback-sms-not-permitted",
-        "check-email-fallback-when-sms-failed",
-        "mark-fallback-sms-failed",
-        "fail-sms-no-fallback"
-      ],
+      "description": "Send by SMS. If it is not delivered, fall back to email when the recipient opted into email.",
+      "nodes": ["send-sms", "route-sms", "check-email-fallback", "fallback-sms-failed"],
       "exits": [
-        { "to": "delivered", "label": "Sent by SMS" },
+        { "to": "delivered-by-sms", "label": "Sent by SMS" },
         { "to": "send-email", "label": "Fall back to email" },
-        { "to": "failed", "label": "SMS failed, no email opt-in" },
-        { "to": "reject-no-permitted-channel", "label": "No channel opted into" }
+        { "to": "failed-sms-no-fallback", "label": "SMS failed, no email opt-in" }
       ]
     },
     {
       "id": "deliver-email",
       "label": "Deliver by email",
-      "nodes": ["send-email", "check-email-status-type", "check-email-delivered", "mark-delivered-email", "fail-email"],
+      "nodes": ["send-email", "route-email"],
       "exits": [
-        { "to": "delivered", "label": "Sent by email" },
-        { "to": "failed", "label": "Email failed" }
+        { "to": "delivered-by-email", "label": "Sent by email" },
+        { "to": "failed-email", "label": "Email failed" }
       ]
     }
   ]

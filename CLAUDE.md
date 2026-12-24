@@ -31,7 +31,7 @@ system.json ──validateSystem()──► SystemDefinition ──simulate(def,
 scenarios.json ──validateScenarioFile()──► scenarios ─────────┘             └─► checkExpectations()
 ```
 
-- `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `ACTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation and produces unreachable-node warnings.
+- `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `FUNCTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation (service contracts, match exhaustiveness, retry policies, computations), the format-1 migration hints, and the warnings (unreachable nodes and branches, retries on every status).
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
 - `engine/simulator.ts` holds `simulate()` and `resume()` (both pure, deterministic), `checkExpectations()` and `isNodeVisit()`. Per-run context (state, latest responses and event payloads, per-operation invocation counters) is created inside each `simulate()` call, so nothing carries over between runs. A suspended run's context travels only in its plain-JSON checkpoint, which `resume()` checks for staleness and consistency before continuing.
 - `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `presentation.json` (business-level subprocess groupings, display only) and `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
@@ -45,7 +45,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - `commands/` holds `init`, `open`, `validate`, `test` and `simulate`/`list`. `validate` and `test` reuse `web/src/lib/discovery.ts`, so the CLI reports exactly what the interface shows.
 - `scripts/simulate.ts` is the repo's `npm run simulate` wrapper around `cli/commands/simulate.ts`. `scripts/build-package.ts` assembles `dist/templates` and `dist/docs`, and fails if `systems/customer-onboarding` differs from the approved digests in `templates/workshop-baseline.json` (`scripts/baseline.ts`; no git or local `main` needed). Re-record them with `npm run baseline:record` only when a baseline change is explicitly approved. `scripts/audit-package.ts` and `scripts/acceptance.sh` verify the packed tarball.
 - `templates/` holds workspace scaffolding (`workspace/`) and the starter system (`starter/`, tested in place by its `starter.test.ts`). The example templates are **not** duplicated: they are copied from `systems/` at build time.
-- `docs/` holds the shipped `modelling-guide.md` and `reference.md`. Keep them in step with the engine. A change to the vocabulary or format needs a docs change in the same branch.
+- `docs/` holds the shipped `modelling-guide.md`, `reference.md` and `migration-v2.md` (format 1 → 2). Keep them in step with the engine. A change to the vocabulary or format needs a docs change in the same branch.
 - `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `resume`, `checkExpectations`, `isNodeVisit` and `nodeTransitions` from the engine and only maps their output to the screen.
   - `web/src/lib/` holds pure, unit-tested modules:
     - `discovery` turns raw files into system entries;
@@ -68,7 +68,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 
 - **Engine changes need explicit authorisation** (see "Where changes go").
 - **The definition is kept separate from the engine.** The engine must never reference a specific system (no transaction, currency or ledger logic in `engine/`). Behaviour belongs in JSON.
-- **No `eval`, `Function`, dynamic `import`, or any execution of code or expressions from JSON.** Conditions are `{ left, op, right }`. Actions come from the fixed `ACTIONS` registry.
+- **No `eval`, `Function`, dynamic `import`, or any execution of code or expressions from JSON.** Conditions are `{ left, op, right }` comparisons combined with `all`/`any`/`not`. Computed values use only the fixed `FUNCTIONS` registry.
 - **`simulate()` stays pure and deterministic:** no I/O, clock, randomness or global state. Each run deep-copies state, and the caller's inputs are never mutated.
 - **No type coercion.** Comparisons and arithmetic follow the rules in `docs/reference.md`. Integers must be safe integers. Money is in integer minor units.
 - **Safe references.** Path segments are identifiers. `__proto__`, `prototype` and `constructor` are rejected. Lookups use `Object.hasOwn`.
@@ -95,8 +95,8 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
 
 **Do not modify `engine/` or `web/` unless the user explicitly authorises an engine or interface change.** This applies even when an engine change looks small or convenient. If a request can't be expressed with the current vocabulary:
 1. Stop before editing any engine file.
-2. Explain what is missing (for example: an `and` condition, a new action, nested state).
-3. Offer a definition-only workaround if one exists (for example: chained decisions instead of `and`).
+2. Explain what is missing (for example: a new function, a list in state, a retry delay).
+3. Offer a definition-only workaround if one exists (for example: a cycle in the definition instead of a loop construct).
 4. Ask for authorisation.
 
 Changes to `systems/*/presentation.json`, `systems/*/scenarios.json` and to system scenario tests (`systems/<name>/<name>.test.ts`) don't need authorisation. Changes to the following do:
@@ -127,7 +127,7 @@ There are two kinds of test. Keep them apart.
 | Inputs | Inline systems (`minimalSystem()`) and frozen fixtures in `tests/fixtures/` (`loadReferenceSystem()`), via `tests/helpers.ts` | The real definitions in `systems/`, via `tests/system-helpers.ts` |
 | Should break when | The engine's behaviour changes. | A system's business rules change. |
 
-- **Frozen framework fixtures:** `tests/fixtures/reference-flow.json` (every synchronous node type), `tests/fixtures/service-interactions.json` (request payloads, a retry on one node, and a retry through a second node calling the same operation) and `tests/fixtures/async-flow.json` (two wait nodes, a repeated wait for the same event, payload references). All are frozen.
+- **Frozen framework fixtures:** `tests/fixtures/reference-flow.json` (every synchronous node type), `tests/fixtures/service-interactions.json` (request payloads, a retry on one node, and a retry through a second node calling the same operation) `tests/fixtures/async-flow.json` (two wait nodes, a repeated wait for the same event, payload references) and `tests/fixtures/modelling-constructs.json` (contracts with variant and optional fields, compound conditions, match and rules decisions, a declared retry, computed values, outcome `set`). All are frozen.
 - **Framework tests must never read `systems/`.** `tests/boundaries.test.ts` fails if `tests/helpers.ts` or any top-level `*.test.ts` other than `systems.test.ts` imports `system-helpers` or has a path literal pointing into `systems/`. As a result, a PM-driven edit to `systems/` can only break system scenario tests.
 - **`tests/fixtures/reference-flow.json` is frozen.** It is a realistic multi-step flow that uses every node type, and framework assertions pin its exact values (balances, node ids, reasons). Don't edit it to mirror business changes. If a framework test needs something new, prefer an inline system or a new fixture file over changing this one.
 - **Business changes are covered by scenarios.** Add or adjust scenarios in `systems/<name>/scenarios.json`. `tests/systems.test.ts` picks them up automatically, so a new system directory is tested with no code change. Put cross-scenario business rules (e.g. "funds are only reserved on acceptance") in `systems/<name>/<name>.test.ts`. Load the system with `loadSystemDir(import.meta.dirname)` from `orchestration-studio/testing` so the directory stays portable. Update those rules when requirements change.
@@ -143,7 +143,7 @@ There are two kinds of test. Keep them apart.
 ## Extending the engine (only with explicit authorisation)
 
 - New operator: add it to `OPERATORS` in `schema.ts`, define its semantics in `compare()` in `simulator.ts`, document it in `docs/reference.md` (and the cheat sheet in `docs/modelling-guide.md`), and add tests. An operator that needs more than two resolved primitives (like `hasType`, which must see absent fields) is evaluated in the `decision` case of `executeNode()` instead, with validation in `ConditionSchema`.
-- New action: add it to `ACTIONS` (with its arity) in `schema.ts`, implement it in `ACTION_IMPLEMENTATIONS` in `simulator.ts`, then document and test it. TypeScript enforces that the two lists match.
+- New function (computed value): add it to `FUNCTIONS` (with its arity) in `schema.ts`, implement it in `FUNCTION_IMPLEMENTATIONS` in `simulator.ts`, add its symbol to `FUNCTION_SYMBOLS` in `web/src/lib/graph.ts`, then document and test it. TypeScript enforces that the lists match.
 - New node type: add a schema to the `NodeSchema` union, a case in `executeNode()`, a `TraceEntry` variant, transition and value-source handling in `schema.ts`, CLI printing (`cli/commands/simulate.ts`), docs (`docs/reference.md`, `docs/modelling-guide.md`) and tests.
 - Keep every trace entry self-describing, so a UI can rebuild the execution path without re-running any logic.
 

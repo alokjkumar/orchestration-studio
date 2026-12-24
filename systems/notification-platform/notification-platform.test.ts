@@ -33,6 +33,23 @@ describe(`${SYSTEM} coverage`, () => {
   });
 });
 
+describe(`${SYSTEM} service contracts`, () => {
+  // These responses break a service's declared contract. They are scenario configuration
+  // errors (INVALID_SCENARIO), never business outcomes: a workflow can rely on the contract.
+  // Each case was a scenario before contracts existed; see requirements.md, "Service contracts".
+  const issuesFor = (mocks: Record<string, unknown>) => {
+    const result = simulate(definition, { mocks });
+    return result.status === "error" && result.error.code === "INVALID_SCENARIO" ? result.error.issues : undefined;
+  };
+
+  it.each([
+    ["sms-malformed-response-email-fallback", { sendSms: { messageId: "sms-0001" } }, "mocks.sendSms.status", 'required field "status" is missing'],
+    ["preferences-malformed", { getPreferences: { status: "found", smsOptIn: "yes", emailOptIn: true } }, "mocks.getPreferences.smsOptIn", 'expected boolean, got "yes"'],
+  ] as const)("rejects %s", (_name, mocks, path, message) => {
+    expect(issuesFor(mocks)).toContainEqual({ path, message: expect.stringContaining(message) });
+  });
+});
+
 describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants: %s`, (_name, scenario) => {
   const result = simulate(definition, scenario);
   const calls = (operation: string) =>
@@ -40,9 +57,16 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
   const preferences = calls("getPreferences")[0];
   const prefs = preferences?.nodeType === "service" ? preferences.response : undefined;
 
-  it("keeps the terminal status consistent with the outcome (BR-10)", () => {
-    if (result.status !== "completed") return;
-    expect(result.finalState?.status).toBe(result.outcome.result);
+  it("records the terminal result only as the outcome: the state holds delivery data only (BR-10)", () => {
+    expect(Object.keys(definition.initialState as object).sort()).toEqual(["deliveryChannel", "fallbackReason", "fallbackUsed"]);
+  });
+
+  it("rejects without sending when preferences are not found (BR-2, BR-6)", () => {
+    if (prefs === undefined || prefs.status === "found" || result.status !== "completed") return;
+    expect(result.outcome).toMatchObject({
+      result: "rejected",
+      reason: prefs.status === "not_found" ? "recipient_not_found" : "preferences_unavailable",
+    });
   });
 
   it("only sends through channels the recipient opted into (BR-2)", () => {

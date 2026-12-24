@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { ScenarioDefinition } from "../../../engine/types";
+import { simulate } from "../../../engine/simulator";
+import type { JsonObject, ScenarioDefinition } from "../../../engine/types";
 import {
   configFromScenario,
+  contractForm,
+  contractProblems,
   isInputOverridden,
   isModified,
   isMockOverridden,
   overrideFromDefault,
+  setFieldPresent,
+  setResponseStatus,
   toEngineScenario,
+  type MockDraft,
+  type MockField,
+  type ResponseDraft,
   type RunConfig,
 } from "./runConfig";
-import { referenceRaw, validated } from "./test-fixtures";
+import { modellingConstructsRaw, referenceRaw, validated } from "./test-fixtures";
 
 const system = validated(referenceRaw());
 
@@ -148,7 +156,7 @@ import { serviceInteractionsRaw } from "./test-fixtures";
 
 describe("response sequences", () => {
   const si = validated(serviceInteractionsRaw());
-  const submitDefault = si.operations.find((o) => o.id === "submit")!.response as any;
+  const submitDefault = si.operations.find((o) => o.id === "submit")!.default as any;
   const seqScenario = (mocks: Record<string, any>) => ({ name: "s", input: {}, mocks, expect: { outcome: { result: "completed" } } }) as ScenarioDefinition;
   const engine = (config: RunConfig) => {
     const r = toEngineScenario(si, config);
@@ -229,5 +237,89 @@ describe("response sequences", () => {
     edited.mocks.submit = removeSequenceCall(edited.mocks.submit!, 1);
     expect(isMockOverridden(edited, baseline, "submit")).toBe(true);
     expect(isModified(baseline, configFromScenario(si, seqScenario({ submit: [{ status: "timeout" }, { status: "accepted", receiptId: "r" }] })))).toBe(false);
+  });
+});
+
+describe("contract-driven response editing", () => {
+  // eslint-disable-next-line @typescript-eslint/no-shadow
+  const system = validated(modellingConstructsRaw());
+  const checkStock = system.operations.find((o) => o.id === "checkStock")!;
+  const chargeCard = system.operations.find((o) => o.id === "chargeCard")!;
+  const fieldsOf = (d: ResponseDraft) => (d.mode === "fields" ? d.fields : []);
+  const valueOf = (fields: MockField[]) => {
+    const scenario = toEngineScenario(system, { ...configFromScenario(system, null), mocks: { chargeCard: { mode: "fields", fields } } });
+    return scenario.ok ? scenario.scenario.mocks.chargeCard : scenario.problems;
+  };
+
+  it("shows the declared statuses with their labels and the fields of the current status", () => {
+    const form = contractForm(checkStock, fieldsOf(overrideFromDefault(checkStock.default as JsonObject)));
+    expect(form.statuses).toEqual([
+      { value: "in_stock", label: "In stock" },
+      { value: "out_of_stock", label: "Out of stock" },
+      { value: "unavailable", label: "Inventory unavailable" },
+      { value: "timeout", label: "Timed out" },
+    ]);
+    expect(form.status).toBe("in_stock");
+    expect(form.rows.map((r) => [r.key, r.spec.optional ?? false, r.draft])).toEqual([
+      ["available", false, { kind: "number", text: "10" }],
+      ["warehouse", true, { kind: "string", text: "north" }],
+    ]);
+    expect(form.undeclared).toEqual([]);
+  });
+
+  it("replaces the visible fields when the status changes", () => {
+    const start = fieldsOf(overrideFromDefault(chargeCard.default as JsonObject));
+    const declined = setResponseStatus(chargeCard, start, "declined");
+    const form = contractForm(chargeCard, declined);
+    expect(form.status).toBe("declined");
+    // chargeId belongs to "charged" only: dropped. declineReason is required: a placeholder from its values.
+    expect(form.rows).toEqual([{ key: "declineReason", spec: expect.objectContaining({ values: ["insufficient_funds", "card_expired"] }), draft: { kind: "string", text: "insufficient_funds" }, placeholder: true }]);
+    expect(valueOf(declined)).toEqual({ status: "declined", declineReason: "insufficient_funds" });
+    expect(contractProblems(chargeCard, { mode: "fields", fields: declined })).toEqual([]);
+    // Back to "charged": its required field comes from the default response.
+    expect(valueOf(setResponseStatus(chargeCard, declined, "charged"))).toEqual({ status: "charged", chargeId: "ch-001" });
+  });
+
+  it("starts an optional field absent unless the default has it, and toggles it", () => {
+    const outOfStock = setResponseStatus(checkStock, fieldsOf(overrideFromDefault(checkStock.default as JsonObject)), "out_of_stock");
+    const inStock = setResponseStatus(checkStock, outOfStock, "in_stock");
+    // The default response is in_stock, so its values are used.
+    expect(contractForm(checkStock, inStock).rows.map((r) => [r.key, r.draft])).toEqual([
+      ["available", { kind: "number", text: "10" }],
+      ["warehouse", { kind: "string", text: "north" }],
+    ]);
+    const absent = setFieldPresent(checkStock, inStock, "warehouse", false);
+    expect(contractForm(checkStock, absent).rows[1]!.draft).toEqual({ kind: "missing" });
+    expect(contractProblems(checkStock, { mode: "fields", fields: absent })).toEqual([]);
+    expect(contractForm(checkStock, setFieldPresent(checkStock, absent, "warehouse", true)).rows[1]!.draft).toEqual({ kind: "string", text: "north" });
+  });
+
+  it("reports contract problems without blocking the run (the engine rejects it)", () => {
+    const fields: MockField[] = [
+      { key: "status", draft: { kind: "string", text: "in_stock" } },
+      { key: "available", draft: { kind: "string", text: "85" } },
+      { key: "colour", draft: { kind: "string", text: "red" } },
+    ];
+    const draft: ResponseDraft = { mode: "fields", fields };
+    expect(contractProblems(checkStock, draft).map((p) => p.message)).toEqual([
+      'Check stock: colour: field "colour" is not declared in the contract of "checkStock"',
+      'Check stock: available: expected integer (a safe integer), got "85"',
+    ]);
+    expect(contractForm(checkStock, fields).undeclared.map((f) => f.key)).toEqual(["colour"]);
+    const scenario = toEngineScenario(system, { ...configFromScenario(system, null), mocks: { checkStock: draft } });
+    expect(scenario.ok).toBe(true);
+    expect(simulate(system, scenario.ok ? scenario.scenario : {}).status === "error").toBe(true);
+  });
+
+  it("names sequence calls and keeps JSON drafts reportable", () => {
+    const draft: MockDraft = { mode: "sequence", responses: [{ mode: "json", text: '{"status":"timeout"}' }, { mode: "json", text: '{"status":"lost"}' }] };
+    expect(contractProblems(checkStock, draft)).toEqual([
+      { where: "contract.checkStock[1].status", message: 'Check stock, call 2: status: "lost" is not a declared status; expected one of: in_stock, out_of_stock, unavailable, timeout' },
+    ]);
+    expect(contractProblems(checkStock, { mode: "json", text: "{ not json" })).toEqual([]); // a syntax problem, reported elsewhere
+  });
+
+  it("marks an undeclared status in the form", () => {
+    expect(contractForm(checkStock, [{ key: "status", draft: { kind: "string", text: "lost" } }])).toMatchObject({ status: null, rows: [] });
   });
 });

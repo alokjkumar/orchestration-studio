@@ -102,7 +102,7 @@ step "6. multi-system: a second system (data only) and a packaged example templa
 mkdir -p systems/second
 cat > systems/second/system.json <<'JSON'
 { "id": "second", "name": "Second", "components": [{ "id": "svc", "label": "Service" }],
-  "operations": [{ "id": "lookup", "component": "svc", "label": "Lookup", "response": { "value": 1 } }],
+  "operations": [{ "id": "lookup", "component": "svc", "label": "Lookup", "response": { "fields": { "value": { "type": "integer" } } }, "default": { "value": 1 } }],
   "input": { "n": { "type": "integer", "label": "N", "default": 1 } }, "initialState": { "status": "new" },
   "nodes": [
     { "id": "start", "type": "trigger", "label": "Start", "next": "check" },

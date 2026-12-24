@@ -18,11 +18,11 @@ Every system lives in its own directory, `systems/<name>/`:
 
 The engine has a **fixed vocabulary**. It has no `eval`, no custom code, no expressions, and no business logic of its own. Everything a system does is in its JSON. If a request can't be expressed with the vocabulary in the reference:
 1. Don't work around the framework, and never edit the installed framework package.
-2. Explain what is missing (for example: an `and` condition, a new action, nested state).
-3. Offer a definition-only workaround if one exists (for example: chained decisions instead of `and`).
+2. Explain what is missing (for example: a new function, a list in state, a retry delay).
+3. Offer a definition-only workaround if one exists (for example: a cycle in the definition instead of a loop construct).
 4. Let the user decide.
 
-Out of scope for definitions: real integrations, real money, persistence between runs, wait timeouts, "any of" waits, parallel branches, input-dependent mock responses and engine-level retry policies (retries are modelled in the definition; see below).
+Out of scope for definitions: real integrations, real money, persistence between runs, wait timeouts, "any of" waits, parallel branches, input-dependent mock responses, retry delays or backoff, general loops and collections. (A retry is declared on the service node, and other loops are cycles in the definition; see below.)
 
 ## Commands
 
@@ -46,9 +46,9 @@ npx orchestration-studio list --system <name>                   # a system's sce
 3. Update `requirements.md` so the business rules match. If the system has a `presentation.json`, keep its groupings in step: new nodes join their business step, and renamed or removed nodes are updated. See "Presentation metadata".
 4. Add or update scenarios in `scenarios.json`.
    - Set `expect.outcome` (or `expect.error`) and `expect.state`.
-   - Use `visited`/`notVisited` to pin down the path.
-   - For failure paths, assert that side effects did not happen, e.g. `reservedAmount` is 0 and downstream nodes are in `notVisited`.
-5. Run `validate`, `test` and `simulate <scenario> --system <name>` for the scenarios you touched. Fix any unreachable-node warnings, or explain why they are acceptable.
+   - Use `expect.calls` (and `callOrder` where order matters) for the services that must or must not be called; they survive restructuring. Use `visited`/`notVisited` for paths that matter to the business and involve no service call.
+   - For failure paths, assert that side effects did not happen in both senses: the call did not occur (`"calls": { "reserveFunds": 0 }`) **and** nothing was recorded (`reservedAmount` is 0). They are different guarantees.
+5. Run `validate`, `test` and `simulate <scenario> --system <name>` for the scenarios you touched. Fix any warnings (unreachable nodes or branches, retries on every status), or explain why they are acceptable.
 
 To create a new system, add a new directory under `systems/` with at least `system.json` and `scenarios.json`. It appears in the interface automatically.
 
@@ -56,38 +56,68 @@ To create a new system, add a new directory under `systems/` with at least `syst
 
 - **Node types.** Every node needs `id`, `type` and `label`. It may also have a `description` and an owning `component`.
   - `trigger`: `next`. There must be exactly one.
-  - `service`: `target` (a component ID), `operation` (an operation ID owned by that component), `next`. It may also have a `request`: a flat map of field → value (`{ "ref" }` / `{ "value" }`, primitives only). The request is resolved when the call is made and recorded in the trace; it never selects the mocked response.
-  - `decision`: `condition: { left, op, right }`, `onTrue`, `onFalse`.
-  - `action`: `action` (`add` or `subtract`), `args` (2 values), `assignTo` (a state key), `next`.
+  - `service`: `target` (a component ID), `operation` (an operation ID owned by that component), `next`. A `request` (field → value) when the operation declares one. An optional `retry: { on: [<statuses>], maxAttempts: 2–10 }`.
+  - `decision`, in one of three forms:
+    - binary: `condition`, `onTrue`, `onFalse`. A condition is `{ left, op, right }`, or `{ "all": [...] }`, `{ "any": [...] }` (2+ conditions each) or `{ "not": <condition> }`; evaluated left to right, short-circuiting.
+    - match: `match: { "ref": … }`, `cases: [{ "is": <value or list>, "to", "label"? }]` (or `{ "missing": true, "to" }`), optional `otherwise: { "to", "label"? }`. Exhaustive over the field's declared values.
+    - rules: `rules: [{ "when": <condition>, "to", "label"? }]` and a required `otherwise`. The first true rule wins.
   - `stateUpdate`: `set: { <stateKey>: <value> }`, `next`.
   - `wait`: `event` (a declared event id), `next`. The run suspends here until the event is delivered (scenario `events`, or in the interface).
-  - `outcome`: `result` (any string), optional `reason`. There must be at least one.
-- **Values.** A value is `{ "value": <literal> }` or `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" | "events.<eventId>.<field>" }`.
-  - A `responses.*` reference is only valid after that operation's service node has run on the current path; an `events.*` reference only after that event has been received.
-  - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`.
+  - `outcome`: `result` (any string), optional `reason`, optional `set: { <stateKey>: <value> }` written as the run ends. There must be at least one.
+  - There is no `action` node (format 1): compute values instead.
+- **Values.** A value is `{ "value": <literal> }`, `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" | "events.<eventId>.<field>" }`, or a computation `{ "add": [<value>, <value>] }` / `{ "subtract": [<value>, <value>] }` (safe integers, nested at most 3 levels).
+  - A `responses.*` reference is only valid after that operation's service node has run on the current path; an `events.*` reference only after that event has been received. A field declared only under some statuses can only be read when the response has one of them: route on the status first.
+  - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`; with contracts it is only needed to test an optional field.
   - There is no type coercion: compare numbers with numbers and strings with strings.
-- **State.** Every key a node writes must already exist in `initialState`. State is flat and holds primitive values only.
-- **Components and operations.** A new external dependency means a new component plus one or more operations. Each operation has a default mock `response`. Scenarios override that response via `mocks.<operationId>`:
+- **State.** Every key a node writes must already exist in `initialState`. State is flat and holds primitive values only. Keep business data there, not a copy of the outcome.
+- **Components and operations.** A new external dependency means a new component plus one or more operations. Each operation declares its **contract** and a `default` mock:
+
+  ```json
+  { "id": "checkStock", "component": "inventory", "label": "Check stock",
+    "request": { "sku": { "type": "string" }, "quantity": { "type": "integer", "min": 1 } },
+    "response": { "status": {
+      "in_stock":     { "label": "In stock", "fields": {
+                          "available": { "type": "integer", "min": 0 },
+                          "warehouse": { "type": "string", "values": ["north", "south"], "optional": true } } },
+      "out_of_stock": { "label": "Out of stock" },
+      "unavailable":  { "label": "Service unavailable" },
+      "timeout":      { "label": "Timed out" } } },
+    "default": { "status": "in_stock", "available": 10, "warehouse": "north" } }
+  ```
+
+  Fields have a `type` and optionally `values`, `min`/`max` (numbers) and `optional: true`. `response.fields` are in every response; each status adds its own `fields`. Declare every status the service can really return, including technical ones (`timeout`, `unavailable`).
+
+  Scenarios override the default via `mocks.<operationId>`, and every mock must satisfy the contract (otherwise `INVALID_SCENARIO`, nothing runs):
   - with one object, returned on **every** call;
   - or with a **non-empty array** of objects, consumed **one per call**. Calls are counted per operation across all nodes, and the count restarts every run.
 
   A call after the last entry stops the run with `MOCK_SEQUENCE_EXHAUSTED`: the engine never repeats the last entry or falls back to the default. So a 1-entry sequence is not the same as a fixed response.
-- **Events and waits.** A wait node needs a declared event in top-level `events`: `{ id, label, description?, payload: { <field>: { type, label, description?, default? } } }`. Every payload field is required on delivery (`default` only pre-fills the interface). Model alternative results as a payload field plus decisions, never as separate engine behaviour.
+- **Events and waits.** A wait node needs a declared event in top-level `events`: `{ id, label, description?, payload: { <field>: { type, label, description?, values?, default? } } }`. Every payload field is required on delivery (`default` only pre-fills the interface). Model alternative results as a payload field with `values` plus a `match`, never as separate engine behaviour.
   - Scenarios list `events` in order (`[{ "event": "emailVerified", "payload": { … } }]`), delivered one per suspension. Assert a pause with `"expect": { "suspended": { "node": "<wait id>" } }` (exactly one of `outcome`, `error`, `suspended`).
   - A wrong event is `UNEXPECTED_EVENT`, a bad payload `INVALID_EVENT`, and leftover events after an outcome `UNEXPECTED_EVENT`. A previous event never satisfies a later wait.
   - The resumption is a lifecycle trace entry (`resume`), not a second visit of the wait node; both consume a step.
-- **Input.** A new input needs `{ type, label, description?, default? }`. Money is in integer minor units, using type `integer`.
-- **Outcomes.** Keep the terminal `status` in state consistent with the outcome `result`, e.g. with a state update before every outcome.
+- **Input.** A new input needs `{ type, label, description?, default? }`. Money is in integer minor units, using type `integer`. Keep business validation of input (empty, unsupported currency) in the workflow as decisions: rejecting a request is business behaviour.
 - **Strict schemas.** Unknown keys are rejected, so a typo like `nxt` fails validation with its exact location. Read the reported path before changing anything else.
 - **Cycles** are allowed, and `maxSteps` bounds them.
-- **Service failures are data.** Model unavailability, timeouts and bad responses as response values (e.g. `status`) and branch to a business outcome. Never rely on an engine error (`status: "error"`) to represent a service failure. Mocks replace the whole default response, so a field may be absent or of the wrong type. Guard such fields with `hasType` before comparing them (see "Modelling service failures" in the reference).
-- **Retries are orchestration logic in the definition**, never in the engine. Use existing primitives:
-  - an attempt counter in `initialState`;
-  - an `add` action to increment it;
-  - a "retryable status?" decision;
-  - an "attempts left?" decision that loops back to the service node, or to a second node calling the same operation.
 
-  Test with mock sequences (`[{ "status": "timeout" }, { "status": "created", … }]`). Prove the bound with a sequence **longer** than the limit, asserting the failure outcome and the counter in `expect.state`. Don't rely on `MOCK_SEQUENCE_EXHAUSTED` for that: exhaustion means the scenario ran out of responses, not that the service failed. See "Modelling retries" in the reference.
+## Modelling conventions
+
+- **One outcome per business result and reason.** Give each reason its own outcome node with a literal reason (`rejected-insufficient-funds`: result `rejected`, reason `insufficient_funds`). The diagram then shows every reason, and Presenter mode can group them by result. The outcome is the terminal record: don't mirror it in a state `status` or `reason`.
+- **Trust the contract.** A response that reaches the workflow always matches its contract, so don't add decisions that check a type, a range or an unknown status. If the business needs to know about a value, declare it (a status, `values`, `min`/`max`) and route on it.
+- **Service failures are data.** Unavailability, timeouts and refusals are declared statuses that you route to a business outcome. Never rely on an engine error (`status: "error"`) to represent a service failure. A malformed response is not a failure the workflow handles: it is a scenario that breaks the contract.
+- **Use the form that matches the question.**
+  - A yes/no question: binary. Combine conditions with `all`/`any` rather than chaining decisions or repeating the same check on two paths.
+  - "What did the service say?": `match` on the status, one case per business meaning (`{ "is": ["unavailable", "timeout"] }` for "can't answer").
+  - "Report the first problem found": `rules`, in the order the requirements give.
+- **Optional fields and exhaustiveness.** An absent value never counts as a covered value. When you `match` on an `optional` field, add a `{ "missing": true, "to": … }` case or `otherwise`; `validate` names any match that misses a declared value or the absent case. Adding a status to a contract makes `validate` list every match that must handle it.
+- **Retries are declared on the service node**: `"retry": { "on": ["timeout", "unavailable"], "maxAttempts": 3 }`.
+  - Choose `on` deliberately: retry technical failures, not business answers. Retrying on every status is a warning.
+  - After the last attempt the run continues with the last response, so the decision after the call still routes `timeout` (exhaustion is never hidden).
+  - The allowance is per **visit**: re-entering the node later starts again at attempt 1, while the operation's call count (and its mock sequence) carries on.
+  - A simulated retry is not a production claim. It does not mean the real operation is safe or idempotent to repeat; write that assumption down (in `requirements.md` or the operation's `description`).
+  - Test with mock sequences (`[{ "status": "timeout" }, { "status": "in_stock", "available": 10 }]`) and `expect.calls`. Prove the bound with a sequence **longer** than `maxAttempts`, asserting the failure outcome and the call count. Don't rely on `MOCK_SEQUENCE_EXHAUSTED` for that: exhaustion means the scenario ran out of responses, not that the service failed.
+  - A hand-built loop (counter, `add`, decisions) is still possible when a retry must go through a different node. See "Modelling retries" in the reference.
+- **State updates** are for real business records (a balance observed, an ID). Compute a value where it is used (`set`, an outcome's `set`, a request) rather than in a separate step.
 
 ## Presentation metadata (`presentation.json`)
 
@@ -95,7 +125,7 @@ Optional, per system. It groups executable nodes into business-level **subproces
 
 ```json
 { "subprocesses": [ { "id": "verify-account", "label": "Verify account", "description": "…",
-    "nodes": ["get-account-status", "…"], "exits": [ { "to": "rejected", "label": "Account not open" } ] } ] }
+    "nodes": ["get-account-status", "route-account-status"], "exits": [ { "to": "rejected-account-invalid-status", "label": "Account not open" } ] } ] }
 ```
 
 **Rules.** A subprocess that breaks one is shown uncollapsed with a warning, and `validate` reports it.
@@ -104,15 +134,16 @@ Optional, per system. It groups executable nodes into business-level **subproces
 - Non-overlapping: a node belongs to at most one subprocess. No nesting.
 - All members have the same `component`.
 - **Single entry:** every transition from outside the group lands on one member. **Connected:** every member is reachable from that entry inside the group. At least one exit.
-- `exits[].to` must be a non-member that some member transitions to. Labels are optional. Write them as the exit's business meaning (e.g. "Insufficient funds" for the exit to `rejected`). The interface never generates a label.
+- `exits[].to` must be a non-member that some member transitions to. Labels are optional. Write them as the exit's business meaning (e.g. "Insufficient funds" for the exit to `rejected-insufficient-funds`). The interface never generates a label.
 
 **Grouping for business intent.**
 - Group by business step ("Verify account", "Assess fraud risk"), not by node type ("all decisions").
-- A step's failure handling usually belongs to it: a `stateUpdate` such as `reject-…` reached only from that step can go inside it.
+- A step is usually a service call plus the decision that routes its result (`get-account-status` + `route-account-status`). Outcomes always stay outside, as exits.
+- A step that is a single `match` or `rules` decision needs no group: a subprocess has at least 2 nodes.
 - A node entered from two different steps must start its own group or stay standalone. Putting the two entry points in one group breaks the single-entry rule.
 - Keep genuine business branch points ("SMS requested?") standalone, so the collapsed diagram still shows the decision.
 
-**Keeping it in step with `system.json`.** When you add a node inside a business step, add it to that step's `nodes`. When you rename or remove a node, update or remove its references (including `exits[].to`). Requests like "group the account checks as KYC" or "label the exit to rejected 'Insufficient funds'" are met by editing `presentation.json` only. No scenario or requirements change is needed, because behaviour does not change.
+**Keeping it in step with `system.json`.** When you add a node inside a business step, add it to that step's `nodes`. When you rename or remove a node, update or remove its references (including `exits[].to`). Requests like "group the account checks as KYC" or "label the exit to rejected-insufficient-funds 'Insufficient funds'" are met by editing `presentation.json` only. No scenario or requirements change is needed, because behaviour does not change.
 
 ## Testing
 

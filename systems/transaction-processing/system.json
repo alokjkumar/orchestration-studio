@@ -7,7 +7,7 @@
     {
       "id": "transaction-service",
       "label": "Transaction Service",
-      "description": "Orchestrates the transaction and owns its status."
+      "description": "Orchestrates the transaction and owns its record."
     },
     {
       "id": "ledger",
@@ -35,36 +35,41 @@
       "id": "getAccountStatus",
       "component": "account-service",
       "label": "Get account status",
-      "description": "Returns the account's lifecycle status: \"OPEN\", \"CLOSED\", \"IN_CLOSURE\" or \"SEIZED\". Any other value (including \"unavailable\" or \"timeout\" when the service cannot answer) is treated as unknown.",
-      "response": { "status": "OPEN" }
+      "description": "Returns the account's lifecycle status, or unavailable / timeout when the service cannot answer.",
+      "response": { "status": { "OPEN": { "label": "Open" }, "CLOSED": { "label": "Closed" }, "IN_CLOSURE": { "label": "In closure" }, "SEIZED": { "label": "Seized" }, "unavailable": { "label": "Service unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "OPEN" }
     },
     {
       "id": "getBalance",
       "component": "ledger",
       "label": "Get available balance",
       "description": "Returns the available balance in minor units.",
-      "response": { "availableBalance": 10000 }
+      "response": { "fields": { "availableBalance": { "type": "integer", "label": "Available balance (minor units)" } } },
+      "default": { "availableBalance": 10000 }
     },
     {
       "id": "scoreTransaction",
       "component": "fraud-scoring",
       "label": "Score fraud risk",
-      "description": "Returns status \"ok\" with riskScore, a number from 0 (lowest risk) to 100 (highest risk), or status \"unavailable\" or \"timeout\" when the service cannot score the transaction.",
-      "response": { "status": "ok", "riskScore": 20 }
+      "description": "Scores the transaction from 0 (lowest risk) to 100 (highest risk), or reports that it cannot.",
+      "response": { "status": { "ok": { "label": "Scored", "fields": { "riskScore": { "type": "number", "label": "Risk score", "min": 0, "max": 100 } } }, "unavailable": { "label": "Service unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "ok", "riskScore": 20 }
     },
     {
       "id": "screenTransaction",
       "component": "compliance",
       "label": "Screen transaction",
-      "description": "Returns status \"passed\", \"failed\" or \"timeout\".",
-      "response": { "status": "passed" }
+      "description": "Screens the transaction against compliance rules.",
+      "response": { "status": { "passed": { "label": "Passed" }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "passed" }
     },
     {
       "id": "reserveFunds",
       "component": "ledger",
       "label": "Reserve funds",
-      "description": "Returns status \"reserved\" or \"failed\".",
-      "response": { "status": "reserved", "reservationId": "res-0001" }
+      "description": "Reserves the amount on the account.",
+      "response": { "status": { "reserved": { "label": "Reserved", "fields": { "reservationId": { "type": "string", "label": "Reservation ID" } } }, "failed": { "label": "Failed" } } },
+      "default": { "status": "reserved", "reservationId": "res-0001" }
     }
   ],
   "input": {
@@ -88,37 +93,26 @@
     }
   },
   "initialState": {
-    "status": "received",
     "availableBalance": 0,
-    "reservedAmount": 0,
-    "rejectionReason": null,
-    "reviewReason": null
+    "reservedAmount": 0
   },
   "nodes": [
+    { "id": "receive-transaction", "type": "trigger", "label": "Receive transaction", "component": "transaction-service", "next": "validate-request" },
     {
-      "id": "receive-transaction",
-      "type": "trigger",
-      "label": "Receive transaction",
-      "component": "transaction-service",
-      "next": "check-amount"
-    },
-    {
-      "id": "check-amount",
+      "id": "validate-request",
       "type": "decision",
-      "label": "Amount is positive?",
+      "label": "Request valid?",
+      "description": "The amount must be positive and the currency supported. The first problem found is reported.",
       "component": "transaction-service",
-      "condition": { "left": { "ref": "input.amount" }, "op": "gt", "right": { "value": 0 } },
-      "onTrue": "check-currency",
-      "onFalse": "reject-invalid-amount"
-    },
-    {
-      "id": "check-currency",
-      "type": "decision",
-      "label": "Currency supported?",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "input.currency" }, "op": "in", "right": { "value": ["GBP", "EUR", "USD"] } },
-      "onTrue": "get-account-status",
-      "onFalse": "reject-unsupported-currency"
+      "rules": [
+        { "when": { "left": { "ref": "input.amount" }, "op": "lte", "right": { "value": 0 } }, "to": "rejected-invalid-amount", "label": "Amount not positive" },
+        {
+          "when": { "not": { "left": { "ref": "input.currency" }, "op": "in", "right": { "value": ["GBP", "EUR", "USD"] } } },
+          "to": "rejected-unsupported-currency",
+          "label": "Currency not supported"
+        }
+      ],
+      "otherwise": { "to": "get-account-status", "label": "Valid" }
     },
     {
       "id": "get-account-status",
@@ -127,35 +121,19 @@
       "component": "transaction-service",
       "target": "account-service",
       "operation": "getAccountStatus",
-      "next": "check-account-status-is-string"
+      "next": "route-account-status"
     },
     {
-      "id": "check-account-status-is-string",
-      "type": "decision",
-      "label": "Account status is readable?",
-      "description": "A missing or non-text status cannot be classified, so it is treated as unknown.",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "hasType", "right": { "value": "string" } },
-      "onTrue": "check-account-open",
-      "onFalse": "reject-account-status-unknown"
-    },
-    {
-      "id": "check-account-open",
+      "id": "route-account-status",
       "type": "decision",
       "label": "Account open?",
       "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "in", "right": { "value": ["OPEN"] } },
-      "onTrue": "get-balance",
-      "onFalse": "check-account-status-known"
-    },
-    {
-      "id": "check-account-status-known",
-      "type": "decision",
-      "label": "Account closed, in closure or seized?",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.getAccountStatus.status" }, "op": "in", "right": { "value": ["CLOSED", "IN_CLOSURE", "SEIZED"] } },
-      "onTrue": "reject-account-invalid-status",
-      "onFalse": "reject-account-status-unknown"
+      "match": { "ref": "responses.getAccountStatus.status" },
+      "cases": [
+        { "is": "OPEN", "to": "get-balance", "label": "Open" },
+        { "is": ["CLOSED", "IN_CLOSURE", "SEIZED"], "to": "rejected-account-invalid-status", "label": "Closed, closing or seized" },
+        { "is": ["unavailable", "timeout"], "to": "rejected-account-status-unknown", "label": "Status unknown" }
+      ]
     },
     {
       "id": "get-balance",
@@ -170,6 +148,7 @@
       "id": "record-balance",
       "type": "stateUpdate",
       "label": "Record available balance",
+      "description": "The balance observed for this transaction is part of its record.",
       "component": "transaction-service",
       "set": { "availableBalance": { "ref": "responses.getBalance.availableBalance" } },
       "next": "check-funds"
@@ -181,264 +160,99 @@
       "component": "transaction-service",
       "condition": { "left": { "ref": "state.availableBalance" }, "op": "gte", "right": { "ref": "input.amount" } },
       "onTrue": "score-fraud-risk",
-      "onFalse": "reject-insufficient-funds"
+      "onFalse": "rejected-insufficient-funds"
     },
     {
       "id": "score-fraud-risk",
       "type": "service",
-      "label": "Obtain fraud risk score",
+      "label": "Score fraud risk",
       "component": "transaction-service",
       "target": "fraud-scoring",
       "operation": "scoreTransaction",
-      "next": "check-fraud-status-is-string"
+      "next": "assess-fraud-risk"
     },
     {
-      "id": "check-fraud-status-is-string",
+      "id": "assess-fraud-risk",
       "type": "decision",
-      "label": "Fraud response has a status?",
-      "description": "An absent or non-text status is an invalid response.",
+      "label": "Fraud risk acceptable?",
+      "description": "The risk score is only read once scoring has answered (first rule).",
       "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.status" }, "op": "hasType", "right": { "value": "string" } },
-      "onTrue": "check-fraud-service-available",
-      "onFalse": "hold-for-invalid-fraud-response"
-    },
-    {
-      "id": "check-fraud-service-available",
-      "type": "decision",
-      "label": "Fraud service unavailable?",
-      "description": "A simulated service failure: the fraud service could not score the transaction.",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.status" }, "op": "in", "right": { "value": ["unavailable", "timeout"] } },
-      "onTrue": "hold-for-fraud-service-unavailable",
-      "onFalse": "check-fraud-response-ok"
-    },
-    {
-      "id": "check-fraud-response-ok",
-      "type": "decision",
-      "label": "Fraud response status ok?",
-      "description": "Any status other than ok, unavailable or timeout is an invalid response.",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.status" }, "op": "in", "right": { "value": ["ok"] } },
-      "onTrue": "check-fraud-score-is-number",
-      "onFalse": "hold-for-invalid-fraud-response"
-    },
-    {
-      "id": "check-fraud-score-is-number",
-      "type": "decision",
-      "label": "Fraud score is a number?",
-      "description": "A missing, null or non-numeric score is an invalid response.",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "hasType", "right": { "value": "number" } },
-      "onTrue": "check-fraud-score-minimum",
-      "onFalse": "hold-for-invalid-fraud-response"
-    },
-    {
-      "id": "check-fraud-score-minimum",
-      "type": "decision",
-      "label": "Fraud score at least 0?",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "gte", "right": { "value": 0 } },
-      "onTrue": "check-fraud-score-maximum",
-      "onFalse": "hold-for-invalid-fraud-response"
-    },
-    {
-      "id": "check-fraud-score-maximum",
-      "type": "decision",
-      "label": "Fraud score at most 100?",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "lte", "right": { "value": 100 } },
-      "onTrue": "check-fraud-risk",
-      "onFalse": "hold-for-invalid-fraud-response"
-    },
-    {
-      "id": "check-fraud-risk",
-      "type": "decision",
-      "label": "High fraud risk?",
-      "component": "transaction-service",
-      "description": "A valid risk score of 80 or higher is high risk.",
-      "condition": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "gte", "right": { "value": 80 } },
-      "onTrue": "hold-for-fraud-review",
-      "onFalse": "screen-compliance"
+      "rules": [
+        {
+          "when": { "left": { "ref": "responses.scoreTransaction.status" }, "op": "in", "right": { "value": ["unavailable", "timeout"] } },
+          "to": "review-fraud-service-unavailable",
+          "label": "Scoring unavailable"
+        },
+        {
+          "when": { "left": { "ref": "responses.scoreTransaction.riskScore" }, "op": "gte", "right": { "value": 80 } },
+          "to": "review-high-fraud-risk",
+          "label": "High risk (80 or more)"
+        }
+      ],
+      "otherwise": { "to": "screen-compliance", "label": "Acceptable" }
     },
     {
       "id": "screen-compliance",
       "type": "service",
-      "label": "Call compliance screening",
+      "label": "Screen for compliance",
       "component": "transaction-service",
       "target": "compliance",
       "operation": "screenTransaction",
-      "next": "check-compliance-timeout"
+      "next": "route-compliance"
     },
     {
-      "id": "check-compliance-timeout",
+      "id": "route-compliance",
       "type": "decision",
-      "label": "Compliance timed out?",
+      "label": "Compliance result?",
       "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.screenTransaction.status" }, "op": "eq", "right": { "value": "timeout" } },
-      "onTrue": "hold-for-compliance-review",
-      "onFalse": "check-compliance-passed"
-    },
-    {
-      "id": "check-compliance-passed",
-      "type": "decision",
-      "label": "Compliance passed?",
-      "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.screenTransaction.status" }, "op": "eq", "right": { "value": "passed" } },
-      "onTrue": "reserve-funds",
-      "onFalse": "reject-compliance-failed"
+      "match": { "ref": "responses.screenTransaction.status" },
+      "cases": [
+        { "is": "passed", "to": "reserve-funds", "label": "Passed" },
+        { "is": "failed", "to": "rejected-compliance-failed", "label": "Failed" },
+        { "is": "timeout", "to": "review-compliance-timeout", "label": "Timed out" }
+      ]
     },
     {
       "id": "reserve-funds",
       "type": "service",
-      "label": "Reserve funds on ledger",
+      "label": "Reserve funds",
       "component": "transaction-service",
       "target": "ledger",
       "operation": "reserveFunds",
-      "next": "check-reservation"
+      "next": "route-reservation"
     },
     {
-      "id": "check-reservation",
+      "id": "route-reservation",
       "type": "decision",
-      "label": "Reservation succeeded?",
+      "label": "Funds reserved?",
       "component": "transaction-service",
-      "condition": { "left": { "ref": "responses.reserveFunds.status" }, "op": "eq", "right": { "value": "reserved" } },
-      "onTrue": "calculate-remaining-balance",
-      "onFalse": "reject-ledger-failure"
-    },
-    {
-      "id": "calculate-remaining-balance",
-      "type": "action",
-      "label": "Calculate remaining balance",
-      "component": "transaction-service",
-      "action": "subtract",
-      "args": [{ "ref": "state.availableBalance" }, { "ref": "input.amount" }],
-      "assignTo": "availableBalance",
-      "next": "mark-accepted"
-    },
-    {
-      "id": "mark-accepted",
-      "type": "stateUpdate",
-      "label": "Mark funds reserved",
-      "component": "transaction-service",
-      "set": { "reservedAmount": { "ref": "input.amount" }, "status": { "value": "accepted" } },
-      "next": "accepted"
+      "match": { "ref": "responses.reserveFunds.status" },
+      "cases": [
+        { "is": "reserved", "to": "accepted", "label": "Reserved" },
+        { "is": "failed", "to": "rejected-ledger-failure", "label": "Ledger failed" }
+      ]
     },
     {
       "id": "accepted",
       "type": "outcome",
       "label": "Transaction accepted",
+      "description": "Records the reserved amount and the balance left after it.",
       "component": "transaction-service",
-      "result": "accepted"
+      "result": "accepted",
+      "set": {
+        "reservedAmount": { "ref": "input.amount" },
+        "availableBalance": { "subtract": [{ "ref": "state.availableBalance" }, { "ref": "input.amount" }] }
+      }
     },
-    {
-      "id": "reject-invalid-amount",
-      "type": "stateUpdate",
-      "label": "Reject: invalid amount",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "invalid_amount" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-unsupported-currency",
-      "type": "stateUpdate",
-      "label": "Reject: unsupported currency",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "unsupported_currency" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-account-invalid-status",
-      "type": "stateUpdate",
-      "label": "Reject: account not open",
-      "description": "The account is CLOSED, IN_CLOSURE or SEIZED.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "account_invalid_status" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-account-status-unknown",
-      "type": "stateUpdate",
-      "label": "Reject: account status unknown",
-      "description": "The account service returned no status, a non-text status, an unrecognised status, or could not answer.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "account_status_unknown" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-insufficient-funds",
-      "type": "stateUpdate",
-      "label": "Reject: insufficient funds",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "insufficient_funds" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-compliance-failed",
-      "type": "stateUpdate",
-      "label": "Reject: compliance failed",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "compliance_failed" } },
-      "next": "rejected"
-    },
-    {
-      "id": "hold-for-compliance-review",
-      "type": "stateUpdate",
-      "label": "Hold for review: compliance timeout",
-      "description": "Compliance did not respond in time. The transaction waits for manual review and no funds are reserved.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "pending_review" }, "reviewReason": { "value": "compliance_timeout" } },
-      "next": "pending-review"
-    },
-    {
-      "id": "hold-for-fraud-review",
-      "type": "stateUpdate",
-      "label": "Hold for review: high fraud risk",
-      "description": "The fraud risk score is 80 or higher. The transaction waits for manual review and no funds are reserved.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "pending_review" }, "reviewReason": { "value": "high_fraud_risk" } },
-      "next": "pending-review"
-    },
-    {
-      "id": "hold-for-invalid-fraud-response",
-      "type": "stateUpdate",
-      "label": "Hold for review: invalid fraud response",
-      "description": "The fraud service answered, but without a valid score (missing, not a number, or outside 0–100) or with a missing or unknown status. No funds are reserved.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "pending_review" }, "reviewReason": { "value": "invalid_fraud_response" } },
-      "next": "pending-review"
-    },
-    {
-      "id": "hold-for-fraud-service-unavailable",
-      "type": "stateUpdate",
-      "label": "Hold for review: fraud service unavailable",
-      "description": "The fraud service was unavailable or timed out. No funds are reserved.",
-      "component": "transaction-service",
-      "set": { "status": { "value": "pending_review" }, "reviewReason": { "value": "fraud_service_unavailable" } },
-      "next": "pending-review"
-    },
-    {
-      "id": "reject-ledger-failure",
-      "type": "stateUpdate",
-      "label": "Reject: ledger failure",
-      "component": "transaction-service",
-      "set": { "status": { "value": "rejected" }, "rejectionReason": { "value": "ledger_failure" } },
-      "next": "rejected"
-    },
-    {
-      "id": "rejected",
-      "type": "outcome",
-      "label": "Transaction rejected",
-      "component": "transaction-service",
-      "result": "rejected",
-      "reason": { "ref": "state.rejectionReason" }
-    },
-    {
-      "id": "pending-review",
-      "type": "outcome",
-      "label": "Transaction pending review",
-      "component": "transaction-service",
-      "result": "pending_review",
-      "reason": { "ref": "state.reviewReason" }
-    }
+    { "id": "rejected-invalid-amount", "type": "outcome", "label": "Rejected: invalid amount", "component": "transaction-service", "result": "rejected", "reason": { "value": "invalid_amount" } },
+    { "id": "rejected-unsupported-currency", "type": "outcome", "label": "Rejected: unsupported currency", "component": "transaction-service", "result": "rejected", "reason": { "value": "unsupported_currency" } },
+    { "id": "rejected-account-invalid-status", "type": "outcome", "label": "Rejected: account not open", "component": "transaction-service", "result": "rejected", "reason": { "value": "account_invalid_status" } },
+    { "id": "rejected-account-status-unknown", "type": "outcome", "label": "Rejected: account status unknown", "component": "transaction-service", "result": "rejected", "reason": { "value": "account_status_unknown" } },
+    { "id": "rejected-insufficient-funds", "type": "outcome", "label": "Rejected: insufficient funds", "component": "transaction-service", "result": "rejected", "reason": { "value": "insufficient_funds" } },
+    { "id": "rejected-compliance-failed", "type": "outcome", "label": "Rejected: compliance failed", "component": "transaction-service", "result": "rejected", "reason": { "value": "compliance_failed" } },
+    { "id": "rejected-ledger-failure", "type": "outcome", "label": "Rejected: ledger failure", "component": "transaction-service", "result": "rejected", "reason": { "value": "ledger_failure" } },
+    { "id": "review-fraud-service-unavailable", "type": "outcome", "label": "Review: fraud scoring unavailable", "component": "transaction-service", "result": "pending_review", "reason": { "value": "fraud_service_unavailable" } },
+    { "id": "review-high-fraud-risk", "type": "outcome", "label": "Review: high fraud risk", "component": "transaction-service", "result": "pending_review", "reason": { "value": "high_fraud_risk" } },
+    { "id": "review-compliance-timeout", "type": "outcome", "label": "Review: compliance timed out", "component": "transaction-service", "result": "pending_review", "reason": { "value": "compliance_timeout" } }
   ]
 }

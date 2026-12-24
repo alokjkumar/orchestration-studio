@@ -40,7 +40,7 @@ for (const name of EXAMPLES) {
 // Docs ----------------------------------------------------------------------------------------
 rmSync(join(DIST, "docs"), { recursive: true, force: true });
 mkdirSync(join(DIST, "docs"), { recursive: true });
-for (const doc of ["modelling-guide.md", "reference.md"]) {
+for (const doc of ["modelling-guide.md", "reference.md", "migration-v2.md"]) {
   const text = readFileSync(join(ROOT, "docs", doc), "utf8");
   writeFileSync(join(DIST, "docs", doc), `<!-- Orchestration Studio ${version}. Generated from docs/${doc}; matches this installed version. -->\n\n${text}`);
 }

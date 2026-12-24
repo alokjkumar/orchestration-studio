@@ -3,20 +3,24 @@ import type { JsonObject, Operation, SystemDefinition } from "../../../engine/ty
 import { componentColor } from "../lib/format";
 import {
   appendSequenceCall,
+  contractForm,
+  contractProblems,
   fieldDraftFromValue,
   fixedFromSequence,
   isMockOverridden,
-  isSimpleField,
   mockSummary,
   moveSequenceCall,
   overrideFromDefault,
   removeSequenceCall,
   replaceSequenceCall,
+  setFieldPresent,
+  setResponseStatus,
   toSequence,
   withMissingRows,
   type FieldDraft,
   type FieldKind,
   type MockDraft,
+  type ContractRow,
   type MockField,
   type ResponseDraft,
   type RunConfig,
@@ -76,9 +80,11 @@ function OperationCard({
   const [openChoice, setOpen] = useState<boolean | null>(null);
   const open = openChoice ?? draft.mode !== "default";
   const component = system.components.findIndex((c) => c.id === operation.component);
-  const defaultResponse = operation.response as JsonObject;
+  const defaultResponse = operation.default as JsonObject;
   const summary = mockSummary(draft);
   const asSequence = () => onChange(toSequence(draft, defaultResponse));
+  // Non-blocking: the run still happens, and the engine reports INVALID_SCENARIO.
+  const notes = contractProblems(operation, draft);
 
   return (
     <div className={`op-card ${overridden ? "op-card--overridden" : ""}`}>
@@ -115,19 +121,29 @@ function OperationCard({
           {(draft.mode === "fields" || draft.mode === "json") && (
             <>
               <p className="hint">Returned on every call.</p>
-              <ResponseEditor draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
+              <ResponseEditor operation={operation} draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
             </>
           )}
 
           {draft.mode === "sequence" && (
-            <SequenceEditor draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
+            <SequenceEditor operation={operation} draft={draft} defaultResponse={defaultResponse} advanced={advanced} label={operation.label} onChange={onChange} />
           )}
 
           {problems.map((p) => (
-            <div key={p} className="field__error">
+            <div key={p} className="field__error" role="alert">
               {p}
             </div>
           ))}
+          {notes.length > 0 && (
+            <div className="field__warning" role="status">
+              <strong>Breaks the service contract</strong> (the simulation will stop with INVALID_SCENARIO):
+              <ul>
+                {notes.map((n) => (
+                  <li key={n.where}>{n.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {draft.mode !== "default" && (
             <div className="op-card__actions">
@@ -147,14 +163,16 @@ function OperationCard({
   );
 }
 
-/** One response, edited field by field (or as JSON in advanced mode). */
+/** One response, edited through its contract (or as JSON in advanced mode). */
 function ResponseEditor({
+  operation,
   draft,
   defaultResponse,
   advanced,
   label,
   onChange,
 }: {
+  operation: Operation;
   draft: ResponseDraft;
   defaultResponse: JsonObject;
   advanced: boolean;
@@ -164,7 +182,7 @@ function ResponseEditor({
   return (
     <>
       {draft.mode === "fields" && (
-        <FieldsEditor fields={draft.fields} defaultResponse={defaultResponse} advanced={advanced} onChange={(fields) => onChange({ mode: "fields", fields })} />
+        <ContractFieldsEditor operation={operation} fields={draft.fields} advanced={advanced} label={label} onChange={(fields) => onChange({ mode: "fields", fields })} />
       )}
       {draft.mode === "json" &&
         (advanced ? (
@@ -194,12 +212,14 @@ function ResponseEditor({
 
 /** An ordered list of responses, one per call to the operation. */
 function SequenceEditor({
+  operation,
   draft,
   defaultResponse,
   advanced,
   label,
   onChange,
 }: {
+  operation: Operation;
   draft: Extract<MockDraft, { mode: "sequence" }>;
   defaultResponse: JsonObject;
   advanced: boolean;
@@ -244,6 +264,7 @@ function SequenceEditor({
               </span>
             </div>
             <ResponseEditor
+              operation={operation}
               draft={response}
               defaultResponse={defaultResponse}
               advanced={advanced}
@@ -284,61 +305,157 @@ const KIND_LABELS: Record<FieldKind, string> = {
   missing: "missing (absent)",
 };
 
-function FieldsEditor({
+/**
+ * A response edited through the operation's contract: pick a status (labels from the
+ * contract), then fill that status's fields with typed controls. Optional fields can be
+ * made present or absent. Fields the contract does not declare are kept, marked, and can
+ * be removed; advanced mode can add them on purpose, to reproduce a contract error.
+ */
+function ContractFieldsEditor({
+  operation,
   fields,
-  defaultResponse,
   advanced,
+  label,
   onChange,
 }: {
+  operation: Operation;
   fields: MockField[];
-  defaultResponse: JsonObject;
   advanced: boolean;
+  label: string;
   onChange: (fields: MockField[]) => void;
 }) {
-  const update = (i: number, field: MockField) => onChange(fields.map((f, j) => (j === i ? field : f)));
+  const form = contractForm(operation, fields);
+  const statusField = fields.find((f) => f.key === "status");
+  const rawStatus = statusField?.draft.kind === "string" ? statusField.draft.text : statusField ? "(not text)" : "(absent)";
+  const setRow = (key: string, draft: FieldDraft) => onChange([...fields.filter((f) => f.key !== key), { key, draft }]);
+  const statusId = `${label}-status`.replace(/\s+/g, "-");
   return (
-    <div className="mock-fields">
-      {fields.map((field, i) => (
-        <div key={i} className={`mock-field ${field.draft.kind === "missing" ? "mock-field--missing" : ""}`}>
-          {advanced && !Object.hasOwn(defaultResponse, field.key) ? (
-            <input
-              className="mock-field__key mono"
-              value={field.key}
-              onChange={(e) => update(i, { ...field, key: e.target.value })}
-              aria-label="Field name"
-            />
-          ) : (
-            <span className="mock-field__key mono">{field.key}</span>
-          )}
-          {advanced && (
-            <select
-              className="mock-field__kind"
-              value={field.draft.kind}
-              onChange={(e) => update(i, { ...field, draft: convertKind(field.draft, e.target.value as FieldKind) })}
-              aria-label={`${field.key} type`}
-            >
-              {(Object.keys(KIND_LABELS) as FieldKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABELS[k]}
-                </option>
-              ))}
-            </select>
-          )}
-          <FieldValue draft={field.draft} advanced={advanced} label={field.key} onChange={(draft) => update(i, { ...field, draft })} />
-          {advanced && !Object.hasOwn(defaultResponse, field.key) && (
-            <button className="link" onClick={() => onChange(fields.filter((_, j) => j !== i))} aria-label={`Remove ${field.key}`}>
-              remove
-            </button>
-          )}
+    <div className="mock-fields mock-fields--contract">
+      {form.statuses && (
+        <div className="mock-field">
+          <label className="mock-field__key" htmlFor={statusId}>
+            Status
+          </label>
+          <select id={statusId} value={form.status ?? ""} onChange={(e) => onChange(setResponseStatus(operation, fields, e.target.value))}>
+            {form.status === null && <option value="">{rawStatus} — not a declared status</option>}
+            {form.statuses.map((s) => (
+              <option key={s.value} value={s.value} title={s.description}>
+                {s.label === s.value ? s.value : `${s.label} (${s.value})`}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {form.rows.map((row) => (
+        <ContractFieldRow
+          key={row.key}
+          row={row}
+          advanced={advanced}
+          onChange={(draft) => setRow(row.key, draft)}
+          onPresent={(present) => onChange(setFieldPresent(operation, fields, row.key, present))}
+        />
+      ))}
+      {form.undeclared.map((field) => (
+        <div key={field.key} className="mock-field mock-field--undeclared">
+          <span className="mock-field__key mono">{field.key || "(no name)"}</span>
+          <FieldValue draft={field.draft} advanced={advanced} label={field.key} onChange={(draft) => setRow(field.key, draft)} />
+          <span className="special-badge" title="The contract does not declare this field for this status">
+            not in contract
+          </span>
+          <button className="link" onClick={() => onChange(fields.filter((f) => f.key !== field.key))} aria-label={`Remove ${field.key}`}>
+            remove
+          </button>
         </div>
       ))}
       {advanced && (
-        <button className="link" onClick={() => onChange([...fields, { key: "", draft: { kind: "string", text: "" } }])}>
-          + add field
+        <button className="link" onClick={() => onChange([...fields, { key: `field${fields.length + 1}`, draft: { kind: "string", text: "" } }])}>
+          + add an undeclared field
         </button>
       )}
-      {!advanced && fields.some((f) => !isSimpleField(f.draft)) && (
-        <p className="hint">Some values are null, missing or structured. Turn on advanced options to change their type.</p>
+    </div>
+  );
+}
+
+function ContractFieldRow({
+  row,
+  advanced,
+  onChange,
+  onPresent,
+}: {
+  row: ContractRow;
+  advanced: boolean;
+  onChange: (draft: FieldDraft) => void;
+  onPresent: (present: boolean) => void;
+}) {
+  const { key, spec, draft } = row;
+  const name = spec.label ?? key;
+  const absent = draft.kind === "missing";
+  const range = spec.min !== undefined || spec.max !== undefined ? ` ${spec.min ?? "…"}–${spec.max ?? "…"}` : "";
+  return (
+    <div className={`mock-field ${absent ? "mock-field--missing" : ""}`}>
+      <span className="mock-field__key" title={spec.description}>
+        {name}
+        {name !== key && <span className="mono muted"> {key}</span>}
+        <span className="muted">
+          {" "}
+          {spec.type}
+          {range}
+          {spec.optional ? ", optional" : ""}
+        </span>
+      </span>
+      {spec.optional && (
+        <label className="mock-field__present">
+          <input type="checkbox" checked={!absent} onChange={(e) => onPresent(e.target.checked)} /> present
+        </label>
+      )}
+      {absent ? (
+        spec.optional ? (
+          <span className="special-badge special-badge--missing">field absent</span>
+        ) : (
+          <>
+            <span className="special-badge special-badge--missing">required but absent</span>
+            <button className="link" onClick={() => onPresent(true)}>
+              add a value
+            </button>
+          </>
+        )
+      ) : spec.values && (draft.kind === "string" || draft.kind === "number" || draft.kind === "boolean") ? (
+        <select
+          value={draft.kind === "boolean" ? String(draft.value) : draft.text}
+          onChange={(e) => onChange(fieldDraftFromValue(spec.values!.find((v) => String(v) === e.target.value) ?? e.target.value))}
+          aria-label={`${name} value`}
+        >
+          {!spec.values.some((v) => String(v) === (draft.kind === "boolean" ? String(draft.value) : draft.text)) && (
+            <option value={draft.kind === "boolean" ? String(draft.value) : draft.text}>{draft.kind === "boolean" ? String(draft.value) : draft.text} — not allowed</option>
+          )}
+          {spec.values.map((v) => (
+            <option key={String(v)} value={String(v)}>
+              {String(v)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <FieldValue draft={draft} advanced={advanced} label={name} onChange={onChange} />
+      )}
+      {row.placeholder && !absent && (
+        <span className="hint hint--warning" title="Made up when the status changed: the default response has no value for it">
+          placeholder: set a value
+        </span>
+      )}
+      {advanced && !absent && (
+        <select
+          className="mock-field__kind"
+          value={draft.kind}
+          onChange={(e) => onChange(convertKind(draft, e.target.value as FieldKind))}
+          aria-label={`${name} type`}
+          title="Send a value of another type, to see how the contract check reports it"
+        >
+          {(Object.keys(KIND_LABELS) as FieldKind[]).map((k) => (
+            <option key={k} value={k}>
+              {KIND_LABELS[k]}
+            </option>
+          ))}
+        </select>
       )}
     </div>
   );

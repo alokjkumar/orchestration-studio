@@ -121,7 +121,7 @@ describe("invalid request references", () => {
 
   it("rejects malformed request schemas", () => {
     expect(issuesFor((s) => (submitNode(s).request = {}))[0]).toMatchObject({ path: `nodes[${submitIndex}].request`, message: "must declare at least one field" });
-    expect(issuesFor((s) => (submitNode(s).request.nested = { value: { a: 1 } }))[0]?.path).toBe(`nodes[${submitIndex}].request.nested`);
+    expect(issuesFor((s) => (submitNode(s).request.nested = { value: { a: 1 } }))[0]?.path).toBe(`nodes[${submitIndex}].request.nested.value`);
     expect(issuesFor((s) => (submitNode(s).request["bad key"] = { value: 1 }))[0]?.path).toContain(`nodes[${submitIndex}].request`);
     expect(issuesFor((s) => (submitNode(s).request.subjectId = { ref: "input.__proto__" }))[0]?.message).toMatch(/reserved/);
   });
@@ -144,16 +144,21 @@ describe("invalid request references", () => {
     expect(serviceCalls(result)).toEqual([]);
   });
 
-  it("stops with TYPE_MISMATCH when a request field resolves to an object", () => {
-    const result = simulate(definition, { mocks: { lookup: { status: "found", token: { nested: true } } } });
-    expect(result.status === "error" && result.error).toMatchObject({ code: "TYPE_MISMATCH", nodeId: "submit-request" });
+  it("stops with CONTRACT_VIOLATION when a value only known at run time breaks the request contract", () => {
+    // attempt comes from state, which is untyped, so only the call can check it (min 0).
+    const system = loadServiceInteractionsSystem();
+    system.initialState.lookupAttempts = -5;
+    const result = simulate(system, {});
+    expect(result.status === "error" && result.error).toMatchObject({ code: "CONTRACT_VIOLATION", nodeId: "lookup-subject" });
+    expect(result.status === "error" && result.error.message).toContain('Request field "attempt" of "lookup" (state.lookupAttempts = -4)');
+    expect(serviceCalls(result)).toEqual([]); // no call was made and no mock consumed
   });
 
   it("does not consume a sequence entry when request resolution fails", () => {
     // first-ping (no request) consumes entry 1. second-ping's request references a field
     // entry 1 lacks. If resolution ran after consumption, the 1-entry sequence would be
     // exhausted first; instead the run stops on the reference, with no second call recorded.
-    const result = simulate(selfReferencingSystem(), { mocks: { ping: [{ status: "ok" }] } });
+    const result = simulate(selfReferencingSystem(), { mocks: { ping: [{}] } });
     expect(result.status === "error" && result.error).toMatchObject({ code: "INVALID_REFERENCE", nodeId: "second-ping" });
     expect(serviceCalls(result).map((e) => [e.nodeId, e.invocation])).toEqual([["first-ping", 1]]);
   });
@@ -314,7 +319,16 @@ describe("mock sequence validation", () => {
  */
 function selfReferencingSystem(): any {
   const system = minimalSystem();
-  system.operations = [{ id: "ping", component: "svc", label: "Ping", response: { token: "t-default" } }];
+  system.operations = [
+    {
+      id: "ping",
+      component: "svc",
+      label: "Ping",
+      request: { previous: { type: "string", optional: true } },
+      response: { fields: { token: { type: "string", optional: true } } },
+      default: { token: "t-default" },
+    },
+  ];
   system.nodes = [
     { id: "start", type: "trigger", label: "Start", next: "first-ping" },
     { id: "first-ping", type: "service", label: "First ping", target: "svc", operation: "ping", next: "second-ping" },

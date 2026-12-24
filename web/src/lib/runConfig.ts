@@ -9,10 +9,12 @@
  * ("omitted"/"missing") is different from one that is null, and a value of the
  * wrong type (e.g. "85" for a number) is kept as raw JSON rather than coerced.
  */
-import { matchesInputType } from "../../../engine/schema";
+import { checkResponse, matchesInputType, responseFields, responseStatuses } from "../../../engine/schema";
 import type {
   DeliveredEvent,
   EventDeclaration,
+  FieldSpec,
+  Operation,
   InputField,
   InputType,
   JsonObject,
@@ -42,6 +44,11 @@ export type FieldDraft =
 export interface MockField {
   key: string;
   draft: FieldDraft;
+  /**
+   * A value the editor made up when the status changed (the default response had none for
+   * this status). Shown as a placeholder until edited; it is still sent as typed.
+   */
+  placeholder?: true;
 }
 
 /** One response: field-by-field, or whole-response JSON. */
@@ -104,7 +111,7 @@ export function configFromScenario(system: SystemDefinition, scenario: ScenarioD
 
   const mockDrafts: Record<string, MockDraft> = {};
   for (const op of system.operations) {
-    mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.response as JsonObject) : { mode: "default" };
+    mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.default as JsonObject) : { mode: "default" };
   }
   const events = (scenario?.events ?? []).map((e) => eventDraftFromDelivered(system, e));
   return { inputs, extraInputs, mocks: mockDrafts, events };
@@ -132,8 +139,9 @@ export function eventDraftFromDelivered(system: SystemDefinition, delivered: Del
 export function newEventDraft(declaration: EventDeclaration): EventDraft {
   const payload: Record<string, InputDraft> = {};
   for (const [key, field] of Object.entries(declaration.payload)) {
-    payload[key] =
-      field.default !== undefined ? inputDraftFromValue(field.default, field.type) : { mode: "value", text: field.type === "boolean" ? "false" : "" };
+    // The declared default, else the first allowed value, else an empty value of the type.
+    const start = field.default ?? field.values?.[0];
+    payload[key] = start !== undefined ? inputDraftFromValue(start, field.type) : { mode: "value", text: field.type === "boolean" ? "false" : "" };
   }
   return { event: declaration.id, payload, extraPayload: {} };
 }
@@ -440,4 +448,133 @@ export function isSimpleInput(draft: InputDraft): boolean {
 
 export function isSimpleField(draft: FieldDraft): boolean {
   return draft.kind === "string" || draft.kind === "number" || draft.kind === "boolean";
+}
+
+// ---------------------------------------------------------------------------
+// Contract-driven response editing. Pure helpers: the panel draws what these return,
+// and every judgement about a response comes from the engine's checkResponse().
+// ---------------------------------------------------------------------------
+
+/** One declared field of a response, as the contract form shows it. */
+export interface ContractRow {
+  key: string;
+  spec: FieldSpec;
+  /** The field's draft; { kind: "missing" } when it is absent. */
+  draft: FieldDraft;
+  placeholder: boolean;
+}
+
+export interface ContractForm {
+  /** The declared statuses with their labels, or null when the operation's responses have no status. */
+  statuses: Array<{ value: string; label: string; description?: string }> | null;
+  /** The response's status when it is a declared one; null otherwise (shown as a problem). */
+  status: string | null;
+  /** The fields the contract declares for that status (shared fields first). */
+  rows: ContractRow[];
+  /** Fields in the draft that the contract does not declare for that status (kept, and reported). */
+  undeclared: MockField[];
+}
+
+/** The form for one response draft in "fields" mode. */
+export function contractForm(op: Operation, fields: MockField[]): ContractForm {
+  const statuses = responseStatuses(op);
+  const statusField = fields.find((f) => f.key === "status");
+  const statusValue = statusField?.draft.kind === "string" ? statusField.draft.text : null;
+  const status = statuses && statusValue !== null && statuses.includes(statusValue) ? statusValue : null;
+  const declared = responseFields(op, status ?? undefined);
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const rows = Object.entries(declared).map(([key, spec]): ContractRow => {
+    const field = byKey.get(key);
+    return { key, spec, draft: field?.draft ?? { kind: "missing" }, placeholder: field?.placeholder === true };
+  });
+  const undeclared = fields.filter((f) => f.key !== "status" && !Object.hasOwn(declared, f.key) && f.draft.kind !== "missing");
+  return {
+    statuses: statuses?.map((value) => {
+      const variant = op.response.status![value]!;
+      return { value, label: variant.label ?? value, ...(variant.description ? { description: variant.description } : {}) };
+    }) ?? null,
+    status,
+    rows,
+    undeclared,
+  };
+}
+
+/**
+ * Switch a response to another declared status: the visible fields become that status's
+ * fields. Values that are still declared are kept. A required field with no value is
+ * taken from the operation's default response when that has the same status, and
+ * otherwise gets a placeholder of the right type (flagged until edited). Optional fields
+ * without a value start absent. Fields of the old status are dropped.
+ */
+export function setResponseStatus(op: Operation, fields: MockField[], status: string): MockField[] {
+  const declared = responseFields(op, status);
+  const byKey = new Map(fields.map((f) => [f.key, f]));
+  const fallback = op.default as JsonObject;
+  const fromDefault = fallback.status === status ? fallback : null;
+  const next: MockField[] = [{ key: "status", draft: { kind: "string", text: status } }];
+  for (const [key, spec] of Object.entries(declared)) {
+    const kept = byKey.get(key);
+    if (kept && kept.draft.kind !== "missing") {
+      next.push(kept);
+    } else if (fromDefault && Object.hasOwn(fromDefault, key)) {
+      next.push({ key, draft: fieldDraftFromValue(fromDefault[key]!) });
+    } else if (Object.hasOwn(op.response.fields, key) && Object.hasOwn(fallback, key)) {
+      next.push({ key, draft: fieldDraftFromValue(fallback[key]!) }); // a shared field: any status's default fits
+    } else if (spec.optional) {
+      next.push({ key, draft: { kind: "missing" } });
+    } else {
+      next.push({ key, draft: placeholderFor(spec), placeholder: true });
+    }
+  }
+  return next;
+}
+
+/** Make an optional field present (with a typed starting value) or absent. */
+export function setFieldPresent(op: Operation, fields: MockField[], key: string, present: boolean): MockField[] {
+  const status = fields.find((f) => f.key === "status")?.draft;
+  const spec = responseFields(op, status?.kind === "string" ? status.text : undefined)[key];
+  const rest = fields.filter((f) => f.key !== key);
+  if (!present) return [...rest, { key, draft: { kind: "missing" } }];
+  const fallback = op.default as JsonObject;
+  const value = Object.hasOwn(fallback, key) ? { key, draft: fieldDraftFromValue(fallback[key]!) } : { key, draft: spec ? placeholderFor(spec) : ({ kind: "string", text: "" } as FieldDraft), placeholder: true as const };
+  return [...rest, value];
+}
+
+/** A starting value of the right type: the first declared value, the minimum, 0, false or "". */
+export function placeholderFor(spec: FieldSpec): FieldDraft {
+  if (spec.values && spec.values.length > 0) return fieldDraftFromValue(spec.values[0]!);
+  switch (spec.type) {
+    case "boolean":
+      return { kind: "boolean", value: false };
+    case "integer":
+    case "number":
+      return { kind: "number", text: String(spec.min ?? 0) };
+    default:
+      return { kind: "string", text: "" };
+  }
+}
+
+/**
+ * Contract problems of a mock draft, from the engine's own check. They never block the
+ * draft (a modeller may want to reproduce a contract error on purpose): the engine
+ * rejects such a scenario with INVALID_SCENARIO, and the panel shows why beforehand.
+ * Drafts that are not yet well-formed are left to toEngineScenario's problems.
+ */
+export function contractProblems(op: Operation, draft: MockDraft): DraftProblem[] {
+  const check = (response: ResponseDraft, where: string, prefix: string): DraftProblem[] => {
+    const value = mockResponse(response);
+    if (!value.ok) return [];
+    return checkResponse(op, value.value).map((issue) => ({
+      where: `${where}${issue.path ? `.${issue.path}` : ""}`,
+      message: `${prefix}${issue.path ? `${issue.path}: ` : ""}${issue.message}`,
+    }));
+  };
+  switch (draft.mode) {
+    case "default":
+      return [];
+    case "sequence":
+      return draft.responses.flatMap((r, i) => check(r, `contract.${op.id}[${i}]`, `${op.label}, call ${i + 1}: `));
+    default:
+      return check(draft, `contract.${op.id}`, `${op.label}: `);
+  }
 }

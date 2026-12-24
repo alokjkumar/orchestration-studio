@@ -22,7 +22,19 @@
       "id": "lookup",
       "component": "lookup-service",
       "label": "Look up subject",
+      "request": {
+        "subjectId": { "type": "string" },
+        "attempt": { "type": "integer", "min": 0 }
+      },
       "response": {
+        "status": {
+          "found": { "fields": { "token": { "type": "string", "optional": true } } },
+          "not_found": {},
+          "unavailable": {},
+          "timeout": {}
+        }
+      },
+      "default": {
         "status": "found",
         "token": "tok-default"
       }
@@ -31,7 +43,21 @@
       "id": "submit",
       "component": "submit-service",
       "label": "Submit request",
+      "request": {
+        "subjectId": { "type": "string" },
+        "token": { "type": "string" },
+        "attempt": { "type": "integer", "min": 0 },
+        "mode": { "type": "string", "values": ["standard", "retry"] }
+      },
       "response": {
+        "status": {
+          "accepted": { "fields": { "receiptId": { "type": "string", "optional": true } } },
+          "rejected": {},
+          "unavailable": {},
+          "timeout": {}
+        }
+      },
+      "default": {
         "status": "accepted",
         "receiptId": "rcpt-default"
       }
@@ -61,19 +87,12 @@
     },
     {
       "id": "count-lookup-attempt",
-      "type": "action",
+      "type": "stateUpdate",
       "label": "Count lookup attempt",
       "component": "orchestrator",
-      "action": "add",
-      "args": [
-        {
-          "ref": "state.lookupAttempts"
-        },
-        {
-          "value": 1
-        }
-      ],
-      "assignTo": "lookupAttempts",
+      "set": {
+        "lookupAttempts": { "add": [{ "ref": "state.lookupAttempts" }, { "value": 1 }] }
+      },
       "next": "lookup-subject"
     },
     {
@@ -166,19 +185,12 @@
     },
     {
       "id": "count-submit-attempt",
-      "type": "action",
+      "type": "stateUpdate",
       "label": "Count submit attempt",
       "component": "orchestrator",
-      "action": "add",
-      "args": [
-        {
-          "ref": "state.submitAttempts"
-        },
-        {
-          "value": 1
-        }
-      ],
-      "assignTo": "submitAttempts",
+      "set": {
+        "submitAttempts": { "add": [{ "ref": "state.submitAttempts" }, { "value": 1 }] }
+      },
       "next": "submit-request"
     },
     {
@@ -206,19 +218,12 @@
     },
     {
       "id": "count-resubmit-attempt",
-      "type": "action",
+      "type": "stateUpdate",
       "label": "Count resubmit attempt",
       "component": "orchestrator",
-      "action": "add",
-      "args": [
-        {
-          "ref": "state.submitAttempts"
-        },
-        {
-          "value": 1
-        }
-      ],
-      "assignTo": "submitAttempts",
+      "set": {
+        "submitAttempts": { "add": [{ "ref": "state.submitAttempts" }, { "value": 1 }] }
+      },
       "next": "resubmit-request"
     },
     {

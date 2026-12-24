@@ -94,7 +94,7 @@ export function reconcile(
       continue;
     }
     if (keepOverrides && isMockOverridden(previous.config, previous.baseline, op.id)) {
-      config.mocks[op.id] = refreshMissingRows(previous.config.mocks[op.id]!, op.response as JsonObject);
+      config.mocks[op.id] = refreshMissingRows(previous.config.mocks[op.id]!, op.default as JsonObject);
       continue;
     }
     config.mocks[op.id] = baseline.mocks[op.id]!;

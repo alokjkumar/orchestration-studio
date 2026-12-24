@@ -6,15 +6,16 @@
       "input": { "department": "engineering", "amount": 12000 },
       "expect": {
         "outcome": { "result": "approved" },
-        "state": { "status": "approved", "reason": null },
-        "visited": ["get-budget", "check-within-budget", "approve"]
+        "state": { "approvedAmount": 12000 },
+        "visited": ["get-budget", "check-within-budget", "approved"],
+        "calls": { "getRemainingBudget": 1 }
       }
     },
     {
       "name": "approved-at-exact-budget",
       "description": "An amount equal to the remaining budget is still approved.",
       "input": { "department": "engineering", "amount": 50000 },
-      "expect": { "outcome": { "result": "approved" }, "state": { "status": "approved", "reason": null } }
+      "expect": { "outcome": { "result": "approved" }, "state": { "approvedAmount": 50000 } }
     },
     {
       "name": "rejected-over-budget",
@@ -22,8 +23,7 @@
       "input": { "department": "engineering", "amount": 50001 },
       "expect": {
         "outcome": { "result": "rejected", "reason": "over_budget" },
-        "state": { "status": "rejected", "reason": "over_budget" },
-        "notVisited": ["approve"]
+        "state": { "approvedAmount": 0 }
       }
     },
     {
@@ -32,8 +32,8 @@
       "input": { "department": "engineering", "amount": 0 },
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
-        "state": { "status": "rejected", "reason": "invalid_amount" },
-        "notVisited": ["get-budget", "approve"]
+        "state": { "approvedAmount": 0 },
+        "calls": { "getRemainingBudget": 0 }
       }
     },
     {
@@ -43,8 +43,8 @@
       "mocks": { "getRemainingBudget": { "status": "unavailable" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "budget_unavailable" },
-        "state": { "status": "rejected", "reason": "budget_unavailable" },
-        "notVisited": ["check-within-budget", "approve"]
+        "state": { "approvedAmount": 0 },
+        "notVisited": ["check-within-budget"]
       }
     }
   ]

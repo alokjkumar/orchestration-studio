@@ -28,6 +28,13 @@ export function serviceInteractionsRaw(): any {
   return JSON.parse(readFileSync(SERVICE_INTERACTIONS_PATH, "utf8"));
 }
 
+const MODELLING_CONSTRUCTS_PATH = new URL("../../../tests/fixtures/modelling-constructs.json", import.meta.url);
+
+/** The frozen modelling-constructs fixture: contracts, every decision form, a retry, computed values and an outcome set. */
+export function modellingConstructsRaw(): any {
+  return JSON.parse(readFileSync(MODELLING_CONSTRUCTS_PATH, "utf8"));
+}
+
 /** A valid grouping of the fixture's submit attempts (both submit nodes) into one subprocess. */
 export function serviceInteractionsPresentation(): any {
   return {
@@ -73,7 +80,9 @@ export function sameTargetSystem(): any {
     id: "same-target",
     name: "Same target",
     components: [{ id: "svc", label: "Service" }],
-    operations: [{ id: "lookup", component: "svc", label: "Lookup", response: { status: "ok", score: 10 } }],
+    operations: [
+      { id: "lookup", component: "svc", label: "Lookup", response: { status: { ok: { fields: { score: { type: "integer" } } } } }, default: { status: "ok", score: 10 } },
+    ],
     input: {
       n: { type: "integer", label: "N", default: 1 },
       name: { type: "string", label: "Name" },
@@ -91,6 +100,56 @@ export function sameTargetSystem(): any {
         onFalse: "done",
       },
       { id: "done", type: "outcome", label: "Done", result: "done" },
+    ],
+  };
+}
+
+/**
+ * A tiny system with an N-way match (two cases share a target) and a rules decision,
+ * for the multi-way edge tests.
+ */
+export function multiWaySystem(): any {
+  return {
+    id: "multi-way",
+    name: "Multi-way",
+    components: [{ id: "svc", label: "Service" }],
+    operations: [
+      {
+        id: "lookup",
+        component: "svc",
+        label: "Lookup",
+        response: { status: { found: { fields: { score: { type: "integer" } } }, missing: {}, unavailable: {}, timeout: {} } },
+        default: { status: "found", score: 10 },
+      },
+    ],
+    input: { amount: { type: "integer", label: "Amount", default: 1 } },
+    initialState: {},
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", next: "call" },
+      { id: "call", type: "service", label: "Call", component: "svc", target: "svc", operation: "lookup", next: "route" },
+      {
+        id: "route",
+        type: "decision",
+        label: "What did it say?",
+        match: { ref: "responses.lookup.status" },
+        cases: [
+          { is: "found", to: "assess", label: "Found" },
+          { is: "missing", to: "failed" },
+          { is: ["unavailable", "timeout"], to: "failed" },
+        ],
+      },
+      {
+        id: "assess",
+        type: "decision",
+        label: "Assess",
+        rules: [
+          { when: { all: [{ left: { ref: "responses.lookup.score" }, op: "gte", right: { value: 80 } }, { left: { ref: "input.amount" }, op: "gt", right: { value: 0 } }] }, to: "failed" },
+          { when: { left: { ref: "input.amount" }, op: "gt", right: { value: 100 } }, to: "done", label: "Large" },
+        ],
+        otherwise: { to: "done" },
+      },
+      { id: "done", type: "outcome", label: "Done", result: "done" },
+      { id: "failed", type: "outcome", label: "Failed", result: "failed" },
     ],
   };
 }

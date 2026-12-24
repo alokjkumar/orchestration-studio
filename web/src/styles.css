@@ -457,6 +457,25 @@ textarea {
   font-size: 12.5px;
   margin-top: 4px;
 }
+/* Contract problems of a mock: reported, never blocking (the engine then rejects the scenario). */
+.field__warning {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--danger);
+  background: var(--danger-soft);
+  font-size: 12.5px;
+}
+.field__warning ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.mock-field--undeclared .mock-field__key {
+  text-decoration: underline dotted var(--danger);
+}
+.mock-field__present {
+  font-size: 12px;
+  white-space: nowrap;
+}
 .field__error {
   color: var(--danger);
   font-size: 12.5px;
@@ -1560,6 +1579,46 @@ textarea {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+/* Retry attempts: the attempt within this visit; exhausted when the last attempt still failed. */
+.badge--attempt {
+  margin-left: 6px;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 600;
+}
+.badge--exhausted {
+  color: var(--danger, #b42318);
+  border-color: currentColor;
+}
+/* Presenter: a terminal standing for several outcomes with the same result. */
+.wf-node__merged {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+div.wf-node__merged {
+  padding-left: 0;
+}
+.wf-node__merged--reached {
+  color: var(--text, inherit);
+  font-weight: 700;
+}
+.wf-node__retry {
+  font-weight: 600;
+}
+/* Short-circuited parts of a condition: not evaluated. */
+.trace__skipped {
+  opacity: 0.5;
+  text-decoration: line-through dotted;
+}
+.trace__rules {
+  display: flex;
+  flex-direction: column;
 }
 .trace__request {
   color: var(--muted);

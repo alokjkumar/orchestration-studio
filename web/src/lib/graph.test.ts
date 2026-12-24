@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { nodeTransitions } from "../../../engine/schema";
-import { BRANCH_LABELS, buildGraph, edgeId, nodeBranches, subgraph } from "./graph";
+import { simulate } from "../../../engine/simulator";
+import { mapExecution } from "./execution";
+import { buildGraph, edgeId, nodeBranches, subgraph } from "./graph";
 import { estimateNodeHeight, layoutGraph } from "./layout";
-import { referenceRaw, sameTargetSystem, validated } from "./test-fixtures";
+import { multiWaySystem, referenceRaw, sameTargetSystem, validated } from "./test-fixtures";
 
 const reference = validated(referenceRaw());
 
@@ -12,7 +14,7 @@ describe("buildGraph", () => {
   it("creates one graph node per definition node, covering every node type", () => {
     expect(graph.nodes.map((n) => n.id)).toEqual(reference.nodes.map((n) => n.id));
     expect(new Set(graph.nodes.map((n) => n.nodeType))).toEqual(
-      new Set(["trigger", "service", "decision", "action", "stateUpdate", "outcome"]),
+      new Set(["trigger", "service", "decision", "stateUpdate", "outcome"]),
     );
   });
 
@@ -34,7 +36,6 @@ describe("buildGraph", () => {
       ["onFalse", "false", "reject-insufficient-funds"],
     ]);
     expect(graph.edges.find((e) => e.source === "get-balance")?.label).toBeNull();
-    expect(BRANCH_LABELS.next).toBeNull();
   });
 
   it("assigns owning and target components with stable colour indexes", () => {
@@ -54,7 +55,7 @@ describe("buildGraph", () => {
     expect(byId("check-funds").condition).toBe("state.availableBalance ≥ input.amount");
     expect(byId("check-currency").condition).toBe('input.currency in ["GBP","EUR","USD"]');
     expect(byId("calculate-remaining-balance").computation).toBe(
-      "availableBalance = subtract(state.availableBalance, input.amount)",
+      "availableBalance = state.availableBalance − input.amount",
     );
     expect(byId("mark-accepted").writes).toEqual(expect.arrayContaining(["reservedAmount", "status"]));
     expect(byId("rejected")).toMatchObject({ result: "rejected", reason: "state.rejectionReason" });
@@ -109,5 +110,62 @@ describe("layoutGraph", () => {
   it("needs no coordinates in the definition", () => {
     const raw = referenceRaw();
     expect(JSON.stringify(raw)).not.toMatch(/"(x|y|position)"\s*:/);
+  });
+});
+
+describe("multi-way decisions", () => {
+  const graph = buildGraph(validated(multiWaySystem()));
+  const from = (id: string) => graph.edges.filter((e) => e.source === id).map((e) => [e.id, e.via, e.index, e.label, e.target]);
+
+  it("draws one labelled edge per case, with unique ids when cases share a target", () => {
+    expect(from("route")).toEqual([
+      ["route:case-0:assess", "case", 0, "Found", "assess"],
+      ["route:case-1:failed", "case", 1, "missing", "failed"],
+      ["route:case-2:failed", "case", 2, "unavailable / timeout", "failed"],
+    ]);
+    expect(graph.nodes.find((n) => n.id === "route")?.condition).toBe("match responses.lookup.status");
+  });
+
+  it("labels rules with their label, or else their condition, and otherwise", () => {
+    expect(from("assess")).toEqual([
+      ["assess:rule-0:failed", "rule", 0, "responses.lookup.score ≥ 80 and input.amount > 0", "failed"],
+      ["assess:rule-1:done", "rule", 1, "Large", "done"],
+      ["assess:otherwise:done", "otherwise", undefined, "otherwise", "done"],
+    ]);
+  });
+
+  it("maps every executed transition onto an edge of the graph", () => {
+    const ids = new Set(graph.edges.map((e) => e.id));
+    for (const mocks of [{}, { lookup: { status: "timeout" } }, { lookup: { status: "found", score: 90 } }]) {
+      const overlay = mapExecution(simulate(multiWaySystem(), { mocks }));
+      expect(overlay.executedEdges.size).toBeGreaterThan(0);
+      for (const id of overlay.executedEdges) expect(ids.has(id), id).toBe(true);
+    }
+    const timeout = mapExecution(simulate(multiWaySystem(), { mocks: { lookup: { status: "timeout" } } }));
+    expect(timeout.executedEdges.has("route:case-2:failed")).toBe(true);
+    expect(timeout.executedEdges.has("route:case-1:failed")).toBe(false);
+  });
+});
+
+describe("retried service nodes", () => {
+  const raw = multiWaySystem();
+  raw.nodes[1].retry = { on: ["unavailable", "timeout"], maxAttempts: 3 };
+  const graph = buildGraph(validated(raw));
+
+  it("shows the policy as a badge on the node, with no self-edge", () => {
+    expect(graph.nodes.find((n) => n.id === "call")?.retry).toEqual({ maxAttempts: 3, on: ["unavailable", "timeout"], text: "↻ up to 3 attempts on unavailable, timeout" });
+    expect(graph.edges.some((e) => e.source === e.target)).toBe(false);
+  });
+
+  it("maps attempts onto the node, never onto an edge", () => {
+    const overlay = mapExecution(simulate(raw, { mocks: { lookup: [{ status: "timeout" }, { status: "unavailable" }, { status: "found", score: 1 }] } }));
+    const ids = new Set(graph.edges.map((e) => e.id));
+    for (const id of overlay.executedEdges) expect(ids.has(id), id).toBe(true);
+    expect(overlay.stepsByNode.get("call")).toEqual([2, 3, 4]);
+    expect(overlay.attemptsByNode.get("call")).toEqual([
+      { step: 2, attempt: 1, maxAttempts: 3, exhausted: false, status: "timeout" },
+      { step: 3, attempt: 2, maxAttempts: 3, exhausted: false, status: "unavailable" },
+      { step: 4, attempt: 3, maxAttempts: 3, exhausted: false, status: "found" },
+    ]);
   });
 });

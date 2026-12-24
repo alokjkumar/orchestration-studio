@@ -28,7 +28,17 @@ describe("view state", () => {
   it("never holds simulation state: it has no session, inputs or mocks", () => {
     const s = run(initialViewState(), { type: "setMode", mode: "presenter" });
     expect(Object.keys(s).sort()).toEqual(["mode", "prefs"]);
-    expect(Object.keys(currentPrefs(s)).sort()).toEqual(["collapse", "details", "direction", "layout", "pathOnly"]);
+    expect(Object.keys(currentPrefs(s)).sort()).toEqual(["collapse", "details", "direction", "layout", "mergeOutcomes", "pathOnly"]);
+  });
+
+  it("groups outcomes by result in Presenter only, by default, and remembers the choice per mode", () => {
+    expect(currentPrefs(initialViewState()).mergeOutcomes).toBe(false);
+    let s = run(initialViewState(), { type: "setMode", mode: "presenter" });
+    expect(currentPrefs(s).mergeOutcomes).toBe(true);
+    s = run(s, { type: "setMergeOutcomes", mergeOutcomes: false });
+    s = run(s, { type: "setMode", mode: "workspace" });
+    expect(currentPrefs(s).mergeOutcomes).toBe(false);
+    expect(currentPrefs(run(s, { type: "setMode", mode: "presenter" })).mergeOutcomes).toBe(false);
   });
 
   it("toggles individual subprocesses relative to expand all / collapse all", () => {

@@ -118,12 +118,13 @@ describe("presentOverlay (execution at both levels)", () => {
     const p = presentOverlay(overlay, collapsedAll);
     expect(p.executedEdges.has("compliance:exit:rejected")).toBe(true);
     const run = subprocessRun(subprocesses.find((s) => s.id === "compliance")!.nodes, overlay, graph);
-    expect(run.exitsTaken).toEqual([{ from: "reject-compliance-timeout", via: "next", to: "rejected" }]);
+    expect(run.exitsTaken).toEqual([{ from: "reject-compliance-timeout", via: "next", label: null, to: "rejected" }]);
     expect(run.ran).toEqual(["screen-compliance", "check-compliance-timeout", "reject-compliance-timeout"]);
   });
 
   it("maps an engine error inside a subprocess onto the subprocess", () => {
-    const overlay = mapExecution(simulate(raw, { mocks: { getBalance: { availableBalance: "lots" } } }));
+    // The step limit runs out inside "Confirm funds" (steps: trigger, 2 checks, get-balance, record-balance).
+    const overlay = mapExecution(simulate(raw, {}, { maxSteps: 5 }));
     expect(overlay.errorNodeId).not.toBeNull();
     const p = presentOverlay(overlay, collapsedAll);
     expect(p.errorNodeId).toBe("funds");
@@ -148,7 +149,7 @@ describe("presentOverlay (execution at both levels)", () => {
     const raw2 = sameTargetSystem();
     raw2.nodes[2].component = "svc";
     raw2.initialState = { counter: 0 };
-    raw2.nodes.splice(2, 0, { id: "bump", type: "action", label: "Bump", component: "svc", action: "add", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "check" });
+    raw2.nodes.splice(2, 0, { id: "bump", type: "stateUpdate", label: "Bump", component: "svc", set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } }, next: "check" });
     raw2.nodes[1].next = "bump";
     raw2.nodes[3].condition = { left: { ref: "state.counter" }, op: "lt", right: { value: 3 } };
     raw2.nodes[3].onTrue = "call";

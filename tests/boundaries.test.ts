@@ -55,6 +55,6 @@ describe("frozen framework fixture", () => {
 
   it("uses every node type", () => {
     const types = new Set(loadReferenceSystem().nodes.map((n: { type: string }) => n.type));
-    expect([...types].sort()).toEqual(["action", "decision", "outcome", "service", "stateUpdate", "trigger"]);
+    expect([...types].sort()).toEqual(["decision", "outcome", "service", "stateUpdate", "trigger"]);
   });
 });

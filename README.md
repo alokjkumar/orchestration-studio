@@ -12,8 +12,8 @@ Requires Node.js 20.11 or newer. Until it is published to npm, the package is di
 
 ```sh
 # Create a workspace (a new directory, or an existing repository: nothing is overwritten)
-npx --package ./orchestration-studio-1.0.0-rc.1.tgz orchestration-studio init my-systems \
-    --package-spec file:../orchestration-studio-1.0.0-rc.1.tgz
+npx --package ./orchestration-studio-1.0.0-rc.2.tgz orchestration-studio init my-systems \
+    --package-spec file:../orchestration-studio-1.0.0-rc.2.tgz
 cd my-systems
 npm install
 npx orchestration-studio open          # http://127.0.0.1:5173, live as you edit systems/
@@ -115,12 +115,14 @@ if (result.status === "suspended") {
 
 - **Discovery.** Every `systems/<dir>/` that contains a `system.json` appears in the System picker, with its scenarios in the Scenario picker. Adding a system needs no frontend change.
 - **Diagram.** The definition is drawn as a directed graph with automatic layout (vertical or horizontal), so definitions contain no coordinates.
-  - Node types differ by shape and label. Decision branches are labelled `true` / `false`, and component ownership is shown as coloured chips.
+  - Node types differ by shape and label. Binary decision branches are labelled `true` / `false`; `match` and `rules` decisions draw one arrow per case or rule, labelled from the definition. Component ownership is shown as coloured chips.
+  - A service node with a retry policy carries a "↻ up to N attempts" badge, and after a run the attempts it made ("attempt 2/3", "retries exhausted").
   - The executed path is highlighted with step numbers, and untaken nodes are faded.
   - Toolbar: **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Fit**, **Fit executed path**. The controls are independent of one another.
   - The initial view starts at the trigger at a legible zoom for screen sharing.
 - **Simulation controls.** Inputs are generated from the system's input metadata, and every service operation has a mocked response you can customise.
-  - **Advanced options** expose omitted inputs, raw JSON values, and per-field types for mocked responses (text, number, true/false, null, JSON, or **missing**). Null and absent fields stay distinct.
+  - **Mocked responses follow the operation's contract.** Each call has a status picker (labels from the contract); choosing a status shows exactly that status's fields, with typed controls, dropdowns for declared values and a present/absent switch for optional fields. A response that breaks the contract is flagged at its field and the simulation stops with `INVALID_SCENARIO`. Event payloads use the same typed controls.
+  - **Advanced options** expose omitted inputs, raw JSON values, fields outside the contract and per-field types (text, number, true/false, null, JSON, or **missing**), to reproduce a contract error. Null and absent fields stay distinct.
   - **Response sequences.** "Respond differently on each call" turns an operation's mock into an ordered list: Call 1, Call 2, and so on. Each call is edited with the same field editor, so no JSON is needed.
     - Calls can be added, removed and reordered. A sequence always keeps at least one call.
     - "Use for every call" on a chosen call goes back to a fixed response, keeping exactly that call's response.
@@ -143,7 +145,7 @@ if (result.status === "suspended") {
   - **Workspace identity.** The top bar shows the workspace name and framework version; hovering shows the workspace's location.
 - **Workspace and Presenter modes.** The switch in the top bar changes only how the system is shown. Both modes share one simulation: the selected scenario, temporary inputs and mocked responses survive a mode switch. Each mode remembers its own view preferences (layout, collapse state, path view, direction).
   - **Workspace** is the detailed interface: simulation controls, trace, node inspector and state.
-  - **Presenter** is for stakeholder screen sharing. It has a full-width canvas, large business labels, subprocesses collapsed on first use, a concise outcome banner (outcome, reason, ✓/✗ against the scenario) and no technical detail. **Show details** reveals step numbers, conditions and service calls. **Adjust scenario** opens the same input and mock editors in a drawer. `#/<system>/<scenario>?mode=presenter` opens Presenter directly.
+  - **Presenter** is for stakeholder screen sharing. Outcomes with the same result are grouped into one business outcome ("Rejected"), listing each reason and highlighting the one reached; the executed path is kept. Toggle it with **Group outcomes by result**. Workspace always shows each outcome separately. It has a full-width canvas, large business labels, subprocesses collapsed on first use, a concise outcome banner (outcome, reason, ✓/✗ against the scenario) and no technical detail. **Show details** reveals step numbers, conditions and service calls. **Adjust scenario** opens the same input and mock editors in a drawer. `#/<system>/<scenario>?mode=presenter` opens Presenter directly.
 - **Subprocesses.** An optional `presentation.json` groups related steps into business-level subprocesses (see [Presentation metadata](docs/reference.md#presentation-metadata-presentationjson)).
   - A collapsed subprocess is one node. It is highlighted when any of its steps ran, and in Workspace it says how many of its steps ran and by which step it left. Its exits keep their targets; labels on them come from the metadata only.
   - Expanding one subprocess keeps it in place on screen. An expanded subprocess is drawn as a frame around its steps, or as a header tag on its first step when a frame would also enclose unrelated steps.
@@ -192,15 +194,27 @@ The definition format, scenarios and results are specified in [docs/reference.md
 
 ---
 
-## Known limitations (Phase 1)
+## Format 2 (modelling abstractions)
+
+Format 2 raises the level at which systems are modelled. It is a breaking change for definitions; `validate` reports each format-1 shape with a hint, and [docs/migration-v2.md](docs/migration-v2.md) walks through the migration.
+
+- **Service contracts** (required): every operation declares its request and responses (statuses, typed fields, allowed values, ranges, optional fields); the example response becomes `default`. Mocks that break a contract are `INVALID_SCENARIO`, so workflows no longer need type and range guards.
+- **Decisions**: compound conditions (`all`, `any`, `not`, short-circuiting), `match` on one value with static exhaustiveness checking, and first-match `rules`.
+- **Retry policies** on service nodes (`retry: { on, maxAttempts }`), scoped to one visit of the node. They model repeated mocked calls, not production idempotency.
+- **Computed values** (`add`, `subtract`, nestable) wherever a value is used; the `action` node is removed. Outcomes can `set` state.
+- **Scenarios** can assert `calls` and `callOrder`.
+- **Interface**: N-way decision edges, retry badges and attempts, contract-driven mock and event editors, and Presenter grouping of outcomes by result.
+- **Example systems** are restructured with these constructs (onboarding: 29 → 14 nodes; transaction processing: 39 → 24; notification: 34 → 21) with the same outcomes, reasons, business state and service calls. Malformed-response scenarios became contract checks; see each system's `requirements.md`, "Service contracts".
+
+## Known limitations
 
 - Mock responses can vary by call (mock sequences), but not by input or request content, or with time.
-- State is flat and holds primitives only. There are no lists or nested objects.
-- A decision evaluates a single condition. There is no `and` / `or`.
-- Only `add` and `subtract` actions are available.
+- State, requests, responses and payloads are flat and hold primitives only. There are no lists or nested objects, and no iteration over collections.
+- The only functions are `add` and `subtract`.
+- There is no general loop construct: retries and polling use `retry`, other loops are cycles bounded by `maxSteps`. Retries are immediate (no delay or backoff).
 - The engine doesn't enforce that a state key keeps the same value type across writes.
-- Asynchronous execution is limited to suspending at a wait node for one declared event and resuming with `resume()`. There are no timeouts on waits, no "any of several events", no events buffered before their wait, no correlation between runs, no parallel branches and no real-time behaviour. Suspended runs are not persisted. Retries are modelled in the definition (see "Modelling retries"); the engine has no retry policy of its own.
-- Request payloads are flat (primitives only). An earlier call's response can't be referenced once the operation has been called again: `responses.<op>` holds the latest.
+- Asynchronous execution is limited to suspending at a wait node for one declared event and resuming with `resume()`. There are no timeouts on waits, no "any of several events", no events buffered before their wait, no correlation between runs, no parallel branches and no real-time behaviour. Suspended runs are not persisted.
+- An earlier call's response can't be referenced once the operation has been called again: `responses.<op>` holds the latest.
 
 ### Workflow interface (Phase 3, milestone 1)
 

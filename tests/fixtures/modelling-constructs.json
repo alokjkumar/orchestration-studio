@@ -1,0 +1,199 @@
+{
+  "id": "order-fulfilment",
+  "name": "Order fulfilment (modelling constructs)",
+  "description": "FROZEN FRAMEWORK FIXTURE. Exercises service contracts (status variants, a status-specific field, an optional field, request constraints), every decision form (rules with nested all/any/not, match on a status, match on a status-specific field, match on an optional field with a missing case, a compound binary condition), a declarative retry, computed values in a request and in state, and an outcome set. Do not edit to mirror business changes: framework tests pin its values.",
+  "components": [
+    { "id": "orders", "label": "Order Service" },
+    { "id": "inventory", "label": "Inventory" },
+    { "id": "payments", "label": "Payments" }
+  ],
+  "operations": [
+    {
+      "id": "checkStock",
+      "component": "inventory",
+      "label": "Check stock",
+      "request": {
+        "sku": { "type": "string" },
+        "quantity": { "type": "integer", "min": 1 }
+      },
+      "response": {
+        "status": {
+          "in_stock": {
+            "label": "In stock",
+            "fields": {
+              "available": { "type": "integer", "min": 0 },
+              "warehouse": { "type": "string", "values": ["north", "south"], "optional": true }
+            }
+          },
+          "out_of_stock": { "label": "Out of stock" },
+          "unavailable": { "label": "Inventory unavailable" },
+          "timeout": { "label": "Timed out" }
+        }
+      },
+      "default": { "status": "in_stock", "available": 10, "warehouse": "north" }
+    },
+    {
+      "id": "chargeCard",
+      "component": "payments",
+      "label": "Charge card",
+      "request": { "amount": { "type": "integer", "min": 1 } },
+      "response": {
+        "status": {
+          "charged": { "label": "Charged", "fields": { "chargeId": { "type": "string" } } },
+          "declined": { "label": "Declined", "fields": { "declineReason": { "type": "string", "values": ["insufficient_funds", "card_expired"] } } },
+          "timeout": { "label": "Timed out" }
+        }
+      },
+      "default": { "status": "charged", "chargeId": "ch-001" }
+    }
+  ],
+  "input": {
+    "sku": { "type": "string", "label": "SKU", "default": "sku-1" },
+    "quantity": { "type": "integer", "label": "Quantity", "default": 2 },
+    "express": { "type": "boolean", "label": "Express delivery", "default": false },
+    "total": { "type": "integer", "label": "Order total (minor units)", "default": 4000 },
+    "shippingFee": { "type": "integer", "label": "Shipping fee (minor units)", "default": 500 }
+  },
+  "initialState": { "reserved": 0, "charged": 0, "stockLeft": 0 },
+  "maxSteps": 30,
+  "nodes": [
+    { "id": "receive-order", "type": "trigger", "label": "Receive order", "component": "orders", "next": "validate-order" },
+    {
+      "id": "validate-order",
+      "type": "decision",
+      "label": "Order acceptable?",
+      "component": "orders",
+      "rules": [
+        {
+          "when": { "left": { "ref": "input.quantity" }, "op": "lte", "right": { "value": 0 } },
+          "to": "rejected-invalid-quantity",
+          "label": "Invalid quantity"
+        },
+        {
+          "when": {
+            "any": [
+              { "left": { "ref": "input.quantity" }, "op": "gt", "right": { "value": 50 } },
+              {
+                "all": [
+                  { "left": { "ref": "input.express" }, "op": "eq", "right": { "value": true } },
+                  { "not": { "left": { "ref": "input.quantity" }, "op": "lte", "right": { "value": 20 } } }
+                ]
+              }
+            ]
+          },
+          "to": "review-large-order",
+          "label": "Large order"
+        }
+      ],
+      "otherwise": { "to": "check-stock", "label": "Standard order" }
+    },
+    {
+      "id": "check-stock",
+      "type": "service",
+      "label": "Check stock",
+      "component": "orders",
+      "target": "inventory",
+      "operation": "checkStock",
+      "request": { "sku": { "ref": "input.sku" }, "quantity": { "ref": "input.quantity" } },
+      "retry": { "on": ["unavailable", "timeout"], "maxAttempts": 3 },
+      "next": "route-stock"
+    },
+    {
+      "id": "route-stock",
+      "type": "decision",
+      "label": "Stock result?",
+      "component": "orders",
+      "match": { "ref": "responses.checkStock.status" },
+      "cases": [
+        { "is": "in_stock", "to": "check-available", "label": "In stock" },
+        { "is": "out_of_stock", "to": "rejected-out-of-stock", "label": "Out of stock" },
+        { "is": ["unavailable", "timeout"], "to": "failed-inventory-unavailable", "label": "Inventory can't answer" }
+      ]
+    },
+    {
+      "id": "check-available",
+      "type": "decision",
+      "label": "Enough stock?",
+      "component": "orders",
+      "condition": {
+        "all": [
+          { "left": { "ref": "responses.checkStock.available" }, "op": "gte", "right": { "ref": "input.quantity" } },
+          { "left": { "ref": "responses.checkStock.available" }, "op": "gt", "right": { "value": 0 } }
+        ]
+      },
+      "onTrue": "route-warehouse",
+      "onFalse": "rejected-out-of-stock"
+    },
+    {
+      "id": "route-warehouse",
+      "type": "decision",
+      "label": "Which warehouse?",
+      "component": "orders",
+      "match": { "ref": "responses.checkStock.warehouse" },
+      "cases": [
+        { "is": ["north", "south"], "to": "reserve-stock", "label": "Assigned" },
+        { "missing": true, "to": "review-no-warehouse", "label": "No warehouse assigned" }
+      ]
+    },
+    {
+      "id": "reserve-stock",
+      "type": "stateUpdate",
+      "label": "Reserve stock",
+      "component": "orders",
+      "set": {
+        "reserved": { "ref": "input.quantity" },
+        "stockLeft": { "subtract": [{ "ref": "responses.checkStock.available" }, { "ref": "input.quantity" }] }
+      },
+      "next": "charge-card"
+    },
+    {
+      "id": "charge-card",
+      "type": "service",
+      "label": "Charge card",
+      "component": "orders",
+      "target": "payments",
+      "operation": "chargeCard",
+      "request": { "amount": { "add": [{ "ref": "input.total" }, { "ref": "input.shippingFee" }] } },
+      "next": "route-charge"
+    },
+    {
+      "id": "route-charge",
+      "type": "decision",
+      "label": "Payment result?",
+      "component": "orders",
+      "match": { "ref": "responses.chargeCard.status" },
+      "cases": [
+        { "is": "charged", "to": "fulfilled", "label": "Charged" },
+        { "is": "declined", "to": "route-decline", "label": "Declined" },
+        { "is": "timeout", "to": "failed-payment-timeout", "label": "Timed out" }
+      ]
+    },
+    {
+      "id": "route-decline",
+      "type": "decision",
+      "label": "Why declined?",
+      "component": "orders",
+      "match": { "ref": "responses.chargeCard.declineReason" },
+      "cases": [
+        { "is": "insufficient_funds", "to": "rejected-insufficient-funds" },
+        { "is": "card_expired", "to": "rejected-card-expired" }
+      ]
+    },
+    {
+      "id": "fulfilled",
+      "type": "outcome",
+      "label": "Order fulfilled",
+      "component": "orders",
+      "result": "fulfilled",
+      "set": { "charged": { "add": [{ "ref": "input.total" }, { "ref": "input.shippingFee" }] } }
+    },
+    { "id": "rejected-invalid-quantity", "type": "outcome", "label": "Rejected: invalid quantity", "component": "orders", "result": "rejected", "reason": { "value": "invalid_quantity" } },
+    { "id": "review-large-order", "type": "outcome", "label": "Review: large order", "component": "orders", "result": "review", "reason": { "value": "large_order" } },
+    { "id": "rejected-out-of-stock", "type": "outcome", "label": "Rejected: out of stock", "component": "orders", "result": "rejected", "reason": { "value": "out_of_stock" } },
+    { "id": "failed-inventory-unavailable", "type": "outcome", "label": "Failed: inventory unavailable", "component": "orders", "result": "failed", "reason": { "value": "inventory_unavailable" } },
+    { "id": "review-no-warehouse", "type": "outcome", "label": "Review: no warehouse", "component": "orders", "result": "review", "reason": { "value": "no_warehouse" } },
+    { "id": "rejected-insufficient-funds", "type": "outcome", "label": "Rejected: insufficient funds", "component": "orders", "result": "rejected", "reason": { "value": "insufficient_funds" } },
+    { "id": "rejected-card-expired", "type": "outcome", "label": "Rejected: card expired", "component": "orders", "result": "rejected", "reason": { "value": "card_expired" } },
+    { "id": "failed-payment-timeout", "type": "outcome", "label": "Failed: payment timed out", "component": "orders", "result": "failed", "reason": { "value": "payment_timeout" } }
+  ]
+}

@@ -33,7 +33,21 @@ export interface SubprocessNode {
   unreachable: boolean;
 }
 
-export type PresentedNode = (GraphNode & { /** Expanded subprocess this node belongs to. */ frame?: string }) | SubprocessNode;
+/** One outcome a merged Presenter terminal stands for (see outcomes.ts). */
+export interface MergedOutcome {
+  id: string;
+  label: string;
+  reason?: string;
+}
+
+export type PresentedNode =
+  | (GraphNode & {
+      /** Expanded subprocess this node belongs to. */
+      frame?: string;
+      /** Presenter only: the outcomes (same result) this terminal stands for. */
+      merged?: MergedOutcome[];
+    })
+  | SubprocessNode;
 
 export type PresentedEdgeKind = "edge" | "entry" | "exit";
 
@@ -43,6 +57,8 @@ export interface PresentedEdge extends GraphEdge {
   labelKind: "branch" | "exit" | null;
   /** Original edge ids this edge stands for. */
   underlying: string[];
+  /** Presenter, merged outcomes only: the reason(s) of the outcome(s) this edge originally reached. */
+  reasons?: string[];
 }
 
 /** An expanded, valid subprocess: drawn as a frame around its members. */
@@ -110,7 +126,7 @@ export function presentGraph(graph: WorkflowGraph, subprocesses: readonly Subpro
     if (fromGroup && source === target) continue; // internal to a collapsed subprocess
     if (!fromGroup) {
       if (target === e.target) edges.push({ ...e, kind: "edge", labelKind: e.label ? "branch" : null, underlying: [e.id] });
-      else edges.push({ ...e, id: edgeId(e.source, e.via, target), target, kind: "entry", labelKind: e.label ? "branch" : null, underlying: [e.id] });
+      else edges.push({ ...e, id: edgeId(e.source, e.via, target, e.index), target, kind: "entry", labelKind: e.label ? "branch" : null, underlying: [e.id] });
       continue;
     }
     // Leaving a collapsed subprocess: one presented edge per distinct target. A collapsed
@@ -204,6 +220,8 @@ export function presentOverlay(overlay: ExecutionOverlay, graph: PresentedGraph)
     waitingNodeId: overlay.waitingNodeId ? map(overlay.waitingNodeId) : null,
     resumptions,
     executedEdges,
+    // Attempts stay with nodes that are still drawn; a collapsed subprocess shows its steps.
+    attemptsByNode: new Map([...overlay.attemptsByNode].filter(([id]) => map(id) === id)),
     outcomeNodeId: overlay.outcomeNodeId ? map(overlay.outcomeNodeId) : null,
     errorNodeId: overlay.errorNodeId ? map(overlay.errorNodeId) : null,
     pathNodes: new Set([...overlay.pathNodes].map(map)),
@@ -216,7 +234,7 @@ export interface SubprocessRun {
   /** Every step at which any member ran, ascending (repeat visits included). */
   steps: number[];
   /** Exits actually taken: which member left the subprocess, along which branch, to where. */
-  exitsTaken: Array<{ from: string; via: GraphEdge["via"]; to: string }>;
+  exitsTaken: Array<{ from: string; via: GraphEdge["via"]; label: string | null; to: string }>;
   /** The engine stopped with an error at this member. */
   errorAt: string | null;
   /** The run is suspended at this member (a wait node). */
@@ -231,7 +249,7 @@ export function subprocessRun(members: readonly string[], overlay: ExecutionOver
     steps: members.flatMap((id) => overlay.stepsByNode.get(id) ?? []).sort((a, b) => a - b),
     exitsTaken: graph.edges
       .filter((e) => inside.has(e.source) && !inside.has(e.target) && overlay.executedEdges.has(e.id))
-      .map((e) => ({ from: e.source, via: e.via, to: e.target })),
+      .map((e) => ({ from: e.source, via: e.via, label: e.label, to: e.target })),
     errorAt: overlay.errorNodeId && inside.has(overlay.errorNodeId) ? overlay.errorNodeId : null,
     waitingAt: overlay.waitingNodeId && inside.has(overlay.waitingNodeId) ? overlay.waitingNodeId : null,
   };

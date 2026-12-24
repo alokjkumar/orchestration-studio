@@ -22,6 +22,7 @@ Platform PMs describe system changes in natural language. You turn them into edi
   - `npx orchestration-studio test` (scenarios, plus custom `*.test.ts` files if the workspace has them; `--scenarios-only` skips those)
   - `npx orchestration-studio simulate <scenario> --system <name>` for the scenarios you touched.
 - Custom `*.test.ts` files are code that runs on this machine. Only add or run them when the user wants them.
+- If `validate` reports format-1 shapes (an operation `response` with no `default`, an `action` node) after a framework upgrade, migrate with the steps in "Migrating from format 1" in the reference, and check that every scenario keeps its outcome, reason and business state.
 
 ## Reference (matches the installed framework version)
 

@@ -20,7 +20,7 @@ function v2(mutate?: (raw: any) => void): SystemDefinition {
   const raw = referenceRaw();
   raw.input.channel = { type: "string", label: "Channel", default: "web" };
   raw.components.push({ id: "fraud", label: "Fraud Scoring" });
-  raw.operations.push({ id: "scoreRisk", component: "fraud", label: "Score risk", response: { score: 10 } });
+  raw.operations.push({ id: "scoreRisk", component: "fraud", label: "Score risk", response: { fields: { score: { type: "integer" } } }, default: { score: 10 } });
   mutate?.(raw);
   return validated(raw);
 }
@@ -107,7 +107,11 @@ describe("reconcile", () => {
     const prev = start(v1, scenario({}, { reserveFunds: { status: "failed" } }));
     const edited = { ...prev, config: { ...prev.config, mocks: { ...prev.config.mocks, reserveFunds: { mode: "fields" as const, fields: [{ key: "status", draft: { kind: "string" as const, text: "timeout" } }, { key: "reservationId", draft: { kind: "missing" as const } }] } } } };
     const next = reconcile(edited, {
-      system: v2((raw) => (raw.operations.find((o: any) => o.id === "reserveFunds").response = { status: "reserved", ledgerRef: "L1" })),
+      system: v2((raw) => {
+        const op = raw.operations.find((o: any) => o.id === "reserveFunds");
+        op.response = { status: { reserved: { fields: { ledgerRef: { type: "string" } } }, failed: {}, timeout: {} } };
+        op.default = { status: "reserved", ledgerRef: "L1" };
+      }),
       scenario: scenario({}, { reserveFunds: { status: "failed" } }),
     });
     const draft = next.config.mocks.reserveFunds;
@@ -150,7 +154,11 @@ describe("reconcile with response sequences", () => {
       if (d.mode === "sequence") d.responses = [d.responses[0]!];
       return c;
     });
-    const v1WithCurrency = v2((raw) => (raw.operations.find((o: any) => o.id === "getBalance").response.currency = "GBP"));
+    const v1WithCurrency = v2((raw) => {
+      const op = raw.operations.find((o: any) => o.id === "getBalance");
+      op.response.fields.currency = { type: "string" };
+      op.default.currency = "GBP";
+    });
     const next = reconcile(prev, { system: v1WithCurrency, scenario: seq({ getBalance: [{ availableBalance: 1 }, { availableBalance: 2 }] }) });
     const draft = next.config.mocks.getBalance!;
     expect(draft.mode).toBe("sequence");

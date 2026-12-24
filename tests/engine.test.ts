@@ -30,11 +30,9 @@ describe("step limit", () => {
       { id: "start", type: "trigger", label: "Start", next: "increment" },
       {
         id: "increment",
-        type: "action",
+        type: "stateUpdate",
         label: "Increment",
-        action: "add",
-        args: [{ ref: "state.counter" }, { value: 1 }],
-        assignTo: "counter",
+        set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } },
         next: "loop",
       },
       {
@@ -229,54 +227,114 @@ describe("references at runtime", () => {
     return def;
   }
 
-  it("reports missing response fields", () => {
-    const error = expectError(simulate(systemReading("responses.lookup.missing"), {}), "INVALID_REFERENCE");
-    expect(error.message).toContain('"missing" does not exist');
-  });
-
-  it("does not traverse inherited properties", () => {
-    for (const ref of ["responses.lookup.toString", "responses.lookup.hasOwnProperty", "responses.lookup.value.toFixed"]) {
-      expectError(simulate(systemReading(ref), {}), "INVALID_REFERENCE");
+  it("rejects references to response fields the contract does not declare, before running", () => {
+    for (const ref of ["responses.lookup.missing", "responses.lookup.toString", "responses.lookup.hasOwnProperty", "responses.lookup.value.toFixed"]) {
+      const error = expectError(simulate(systemReading(ref), {}), "INVALID_DEFINITION");
+      expect(error.issues?.[0]?.path, ref).toBe("nodes[1] (check).condition.left");
     }
   });
 
-  it("rejects non-primitive reference values", () => {
-    const def = systemReading("responses.lookup.nested");
-    def.operations[0].response = { nested: { a: 1 } };
-    expectError(simulate(def, {}), "TYPE_MISMATCH");
-  });
-});
-
-describe("arithmetic", () => {
-  function arithmeticSystem(action: string, a: unknown, b: unknown) {
-    const def = minimalSystem();
-    def.nodes[0].next = "calc";
-    def.nodes.push({
-      id: "calc",
-      type: "action",
-      label: "Calc",
-      action,
-      args: [{ value: a }, { value: b }],
-      assignTo: "counter",
-      next: "check",
-    });
+  /** lookup answers "ok" with a required score and an optional note, or "down" with neither. */
+  function variantSystem(ref: string) {
+    const def = systemReading(ref);
+    def.operations[0].response = {
+      status: { ok: { fields: { score: { type: "integer" }, note: { type: "string", optional: true } } }, down: {} },
+    };
+    def.operations[0].default = { status: "ok", score: 1 };
+    def.nodes[1].condition = { left: { ref }, op: "eq", right: { value: "x" } };
+    if (ref.endsWith("score")) def.nodes[1].condition.right = { value: 1 };
     return def;
   }
 
+  it("explains a field read while the response has another status", () => {
+    const error = expectError(simulate(variantSystem("responses.lookup.score"), { mocks: { lookup: { status: "down" } } }), "INVALID_REFERENCE");
+    expect(error.message).toContain('"score" is only part of a "lookup" response with status "ok", and the latest response has status "down"');
+    expect(error.nodeId).toBe("check");
+  });
+
+  it("explains an absent optional field", () => {
+    const error = expectError(simulate(variantSystem("responses.lookup.note"), {}), "INVALID_REFERENCE");
+    expect(error.message).toContain('the optional field "note" is absent');
+  });
+
+  it("rejects contracts whose fields are not primitives", () => {
+    const def = systemReading("responses.lookup.value");
+    def.operations[0].response = { fields: { value: { type: "object" } } };
+    expectError(simulate(def, {}), "INVALID_DEFINITION");
+  });
+});
+
+describe("computed values", () => {
+  /** A stateUpdate "calc" that writes `value` to state.counter; extra keys go to an outcome set. */
+  function computedSystem(value: unknown, extraState: Record<string, unknown> = {}) {
+    const def = minimalSystem();
+    def.initialState = { ...def.initialState, ...extraState };
+    def.nodes[0].next = "calc";
+    def.nodes.push({ id: "calc", type: "stateUpdate", label: "Calc", set: { counter: value }, next: "check" });
+    return def;
+  }
+  const add = (a: unknown, b: unknown) => ({ add: [a, b] });
+  const subtract = (a: unknown, b: unknown) => ({ subtract: [a, b] });
+
   it("computes add and subtract on safe integers", () => {
-    expect(simulate(arithmeticSystem("add", 2, 3), {}).finalState).toEqual({ counter: 5 });
-    expect(simulate(arithmeticSystem("subtract", 2, 3), {}).finalState).toEqual({ counter: -1 });
+    expect(simulate(computedSystem(add({ value: 2 }, { value: 3 })), {}).finalState).toEqual({ counter: 5 });
+    expect(simulate(computedSystem(subtract({ value: 2 }, { value: 3 })), {}).finalState).toEqual({ counter: -1 });
+  });
+
+  it("nests computations and records the whole tree in the trace", () => {
+    // counter = (counter + 10) − 4, with counter 0.
+    const def = computedSystem(subtract(add({ ref: "state.counter" }, { value: 10 }), { value: 4 }));
+    const result = simulate(def, {});
+    expect(result.finalState).toEqual({ counter: 6 });
+    expect(result.trace.find((e) => e.nodeId === "calc")).toMatchObject({
+      nodeType: "stateUpdate",
+      values: {
+        counter: {
+          fn: "subtract",
+          value: 6,
+          args: [{ fn: "add", value: 10, args: [{ ref: "state.counter", value: 0 }, { value: 10 }] }, { value: 4 }],
+        },
+      },
+      stateChanges: [{ key: "counter", before: 0, after: 6 }],
+    });
+  });
+
+  it("can be used in conditions", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition = { left: add({ ref: "input.n" }, { value: 1 }), op: "eq", right: { value: 2 } };
+    const result = simulate(def, {});
+    expect(result.status === "completed" && result.outcome.result).toBe("yes");
   });
 
   it("rejects unsafe arithmetic results without changing state", () => {
-    const result = simulate(arithmeticSystem("add", Number.MAX_SAFE_INTEGER, 1), {});
-    expectError(result, "UNSAFE_ARITHMETIC");
-    expect(result.finalState).toEqual({ counter: 0 });
+    const result = simulate(computedSystem(add({ ref: "state.counter" }, { ref: "state.big" }), { big: Number.MAX_SAFE_INTEGER - 0 }), {});
+    // counter 0 + MAX is safe; MAX + 1 is not.
+    expect(result.status).toBe("completed");
+    const unsafe = simulate(computedSystem(add({ ref: "state.big" }, { value: 1 }), { big: Number.MAX_SAFE_INTEGER }), {});
+    expectError(unsafe, "UNSAFE_ARITHMETIC");
+    expect(unsafe.finalState).toEqual({ counter: 0, big: Number.MAX_SAFE_INTEGER });
   });
 
-  it("rejects non-integer operands", () => {
-    expectError(simulate(arithmeticSystem("add", 1.5, 1), {}), "TYPE_MISMATCH");
-    expectError(simulate(arithmeticSystem("add", "1", 1), {}), "TYPE_MISMATCH");
+  it("rejects non-integer operands at run time when only the run can tell", () => {
+    expectError(simulate(computedSystem(add({ ref: "state.x" }, { value: 1 }), { x: 1.5 }), {}), "TYPE_MISMATCH");
+    expectError(simulate(computedSystem(add({ ref: "state.x" }, { value: 1 }), { x: "1" }), {}), "TYPE_MISMATCH");
+  });
+
+  it("rejects non-integer literals, wrong arity and deep nesting at validation", () => {
+    expectError(simulate(computedSystem(add({ value: 1.5 }, { value: 1 })), {}), "INVALID_DEFINITION");
+    expectError(simulate(computedSystem({ add: [{ value: 1 }] }), {}), "INVALID_DEFINITION");
+    const deep = add(add(add(add({ value: 1 }, { value: 1 }), { value: 1 }), { value: 1 }), { value: 1 });
+    expectError(simulate(computedSystem(deep), {}), "INVALID_DEFINITION");
+  });
+
+  it("writes an outcome's set as the run ends", () => {
+    const def = minimalSystem();
+    const yes = def.nodes.find((n: any) => n.id === "yes");
+    yes.set = { counter: add({ ref: "state.counter" }, { ref: "input.n" }) };
+    const result = simulate(def, {});
+    expect(result.finalState).toEqual({ counter: 1 });
+    expect(result.trace.at(-1)).toMatchObject({ nodeType: "outcome", values: { counter: { fn: "add", value: 1 } }, stateChanges: [{ key: "counter", before: 0, after: 1 }] });
+    expect(result.stateChanges.at(-1)).toMatchObject({ nodeId: "yes", key: "counter", after: 1 });
   });
 });
 
@@ -324,6 +382,19 @@ describe("checkExpectations", () => {
       'expected node "screen-compliance" not to be visited',
     ]);
   });
+
+  it("checks operation call counts and the exact call order", () => {
+    const result = simulate(loadReferenceSystem(), {});
+    const called = result.trace.flatMap((e) => (e.nodeType === "service" ? [e.operation.id] : []));
+    expect(checkExpectations(result, { outcome: { result: "accepted" }, calls: { reserveFunds: 1 }, callOrder: called })).toEqual([]);
+    expect(
+      checkExpectations(result, { outcome: { result: "accepted" }, calls: { reserveFunds: 0, getBalance: 2 }, callOrder: ["reserveFunds"] }),
+    ).toEqual([
+      'expected 0 calls to "reserveFunds", got 1',
+      'expected 2 calls to "getBalance", got 1',
+      `expected calls in order [reserveFunds], got [${called.join(", ")}]`,
+    ]);
+  });
 });
 
 describe("execution trace content", () => {
@@ -367,26 +438,30 @@ describe("execution trace content", () => {
   it("records resolved decision operands, result and selected transition", () => {
     expect(byId("check-funds")).toMatchObject({
       nodeType: "decision",
-      left: { ref: "state.availableBalance", value: 10000 },
-      op: "gte",
-      right: { ref: "input.amount", value: 2500 },
+      form: "binary",
+      condition: { evaluated: true, left: { ref: "state.availableBalance", value: 10000 }, op: "gte", right: { ref: "input.amount", value: 2500 }, result: true },
       result: true,
       transition: { via: "onTrue", to: "screen-compliance" },
     });
     expect(byId("check-currency")).toMatchObject({
-      left: { ref: "input.currency", value: "GBP" },
-      op: "in",
-      right: { value: ["GBP", "EUR", "USD"] },
+      condition: { left: { ref: "input.currency", value: "GBP" }, op: "in", right: { value: ["GBP", "EUR", "USD"] }, result: true },
       result: true,
     });
   });
 
-  it("records actions and state changes", () => {
+  it("records computed values and state changes", () => {
     expect(byId("calculate-remaining-balance")).toMatchObject({
-      nodeType: "action",
-      action: "subtract",
-      args: [{ value: 10000 }, { value: 2500 }],
-      result: 7500,
+      nodeType: "stateUpdate",
+      values: {
+        availableBalance: {
+          fn: "subtract",
+          args: [
+            { ref: "state.availableBalance", value: 10000 },
+            { ref: "input.amount", value: 2500 },
+          ],
+          value: 7500,
+        },
+      },
       stateChanges: [{ key: "availableBalance", before: 10000, after: 7500 }],
     });
     expect(success.stateChanges.map((c) => `${c.nodeId}:${c.key}`)).toEqual([
@@ -407,16 +482,24 @@ describe("execution trace content", () => {
 });
 
 describe("hasType operator", () => {
-  /** start → call lookup (mockable) → check: <ref> hasType <type> → yes / no */
-  function typeCheckSystem(ref: string, type: unknown) {
+  /** start → set state.probe to a literal → check: state.probe hasType <type> → yes / no */
+  function stateTypeSystem(value: unknown, type: string) {
     const def = minimalSystem();
-    def.nodes[0].next = "call";
-    def.nodes.push({ id: "call", type: "service", label: "Call", target: "svc", operation: "lookup", next: "check" });
-    def.nodes[1].condition = { left: { ref }, op: "hasType", right: { value: type } };
+    def.initialState.probe = null;
+    def.nodes[0].next = "set-probe";
+    def.nodes.push({ id: "set-probe", type: "stateUpdate", label: "Set probe", set: { probe: { value } }, next: "check" });
+    def.nodes[1].condition = { left: { ref: "state.probe" }, op: "hasType", right: { value: type } };
     return def;
   }
-  const run = (ref: string, type: string, response: object) =>
-    simulate(typeCheckSystem(ref, type), { mocks: { lookup: response as Record<string, never> } });
+  /** start → call lookup, whose contract has an optional "value" → check: responses.lookup.value hasType <type> */
+  function optionalFieldSystem(type: string) {
+    const def = minimalSystem();
+    def.operations[0].response = { fields: { value: { type: "integer", optional: true } } };
+    def.nodes[0].next = "call";
+    def.nodes.push({ id: "call", type: "service", label: "Call", target: "svc", operation: "lookup", next: "check" });
+    def.nodes[1].condition = { left: { ref: "responses.lookup.value" }, op: "hasType", right: { value: type } };
+    return def;
+  }
   const outcomeOf = (result: SimulationResult) => (result.status === "completed" ? result.outcome.result : result.status === "error" ? `error:${result.error.code}` : "suspended");
 
   it("matches each primitive type exactly, without coercion", () => {
@@ -429,32 +512,30 @@ describe("hasType operator", () => {
     ];
     for (const [value, actual] of values) {
       for (const type of ["number", "string", "boolean", "null", "missing"]) {
-        expect(outcomeOf(run("responses.lookup.value", type, { value })), `${JSON.stringify(value)} hasType ${type}`).toBe(
-          type === actual ? "yes" : "no",
-        );
+        expect(outcomeOf(simulate(stateTypeSystem(value, type), {})), `${JSON.stringify(value)} hasType ${type}`).toBe(type === actual ? "yes" : "no");
       }
     }
   });
 
-  it("reports an absent field as missing instead of failing", () => {
-    expect(outcomeOf(run("responses.lookup.value", "missing", {}))).toBe("yes");
-    expect(outcomeOf(run("responses.lookup.value", "number", {}))).toBe("no");
-    // A deeper path through a non-object is also missing.
-    expect(outcomeOf(run("responses.lookup.value.inner", "missing", { value: 5 }))).toBe("yes");
+  it("reports an absent optional response field as missing instead of failing", () => {
+    expect(outcomeOf(simulate(optionalFieldSystem("missing"), { mocks: { lookup: {} } }))).toBe("yes");
+    expect(outcomeOf(simulate(optionalFieldSystem("number"), { mocks: { lookup: {} } }))).toBe("no");
+    expect(outcomeOf(simulate(optionalFieldSystem("missing"), { mocks: { lookup: { value: 3 } } }))).toBe("no");
   });
 
-  it("matches no type name for objects and arrays, without failing", () => {
-    for (const value of [{ a: 1 }, [1, 2]]) {
-      for (const type of ["number", "string", "boolean", "null", "missing"]) {
-        expect(outcomeOf(run("responses.lookup.value", type, { value }))).toBe("no");
-      }
-    }
-  });
-
-  it("does not see inherited properties", () => {
-    for (const ref of ["responses.lookup.toString", "responses.lookup.hasOwnProperty", "responses.lookup.valueOf"]) {
-      expect(outcomeOf(run(ref, "missing", { value: 1 })), ref).toBe("yes");
-    }
+  it("records the actual type in the trace", () => {
+    const present = simulate(optionalFieldSystem("number"), { mocks: { lookup: { value: 7 } } });
+    expect(present.trace.find((e) => e.nodeId === "check")).toMatchObject({
+      nodeType: "decision",
+      condition: { left: { ref: "responses.lookup.value", value: 7, type: "number" }, op: "hasType", right: { value: "number" }, result: true },
+      result: true,
+      transition: { via: "onTrue", to: "yes" },
+    });
+    const missing = simulate(optionalFieldSystem("number"), { mocks: { lookup: {} } });
+    expect(missing.trace.find((e) => e.nodeId === "check")).toMatchObject({
+      condition: { left: { ref: "responses.lookup.value", value: null, type: "missing" }, result: false },
+      result: false,
+    });
   });
 
   it("still fails when the operation has not been called (a definition mistake, not data)", () => {
@@ -472,29 +553,10 @@ describe("hasType operator", () => {
     expect(outcomeOf(simulate(def, {}))).toBe("no");
   });
 
-  it("records the actual type in the trace", () => {
-    const present = run("responses.lookup.value", "number", { value: 7 });
-    expect(present.trace.find((e) => e.nodeId === "check")).toMatchObject({
-      nodeType: "decision",
-      left: { ref: "responses.lookup.value", value: 7, type: "number" },
-      op: "hasType",
-      right: { value: "number" },
-      result: true,
-      transition: { via: "onTrue", to: "yes" },
-    });
-    const missing = run("responses.lookup.value", "number", {});
-    expect(missing.trace.find((e) => e.nodeId === "check")).toMatchObject({
-      left: { ref: "responses.lookup.value", value: null, type: "missing" },
-      result: false,
-    });
-    const object = run("responses.lookup.value", "number", { value: { a: 1 } });
-    expect(object.trace.find((e) => e.nodeId === "check")).toMatchObject({ left: { value: null, type: "object" } });
-  });
-
   it("adds a type only to hasType operands", () => {
     const result = simulate(minimalSystem(), {});
     const check = result.trace.find((e) => e.nodeId === "check");
-    expect(check?.nodeType === "decision" && "type" in check.left).toBe(false);
+    expect(check?.nodeType === "decision" && check.form === "binary" && "left" in check.condition && "type" in check.condition.left).toBe(false);
   });
 
   it("is never routed through compare()", () => {

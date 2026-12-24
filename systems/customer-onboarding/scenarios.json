@@ -13,16 +13,15 @@
           "result": "onboarded",
           "reason": null
         },
-        "state": {
-          "status": "onboarded",
-          "reason": null,
-          "accountId": "acct-0001"
+        "state": { "accountId": "acct-0001" },
+        "visited": ["find-customer", "route-directory-result", "create-account", "onboarded"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
         },
-        "visited": [
-          "find-customer",
-          "check-customer-not-found",
-          "create-account",
-          "mark-onboarded"
+        "callOrder": [
+          "findCustomer",
+          "createAccount"
         ]
       }
     },
@@ -44,19 +43,13 @@
           "result": "sign_in_required",
           "reason": "account_exists"
         },
-        "state": {
-          "status": "sign_in_required",
-          "reason": "account_exists",
-          "accountId": null
-        },
-        "visited": [
-          "find-customer",
-          "check-customer-exists",
-          "mark-sign-in-required"
-        ],
-        "notVisited": [
-          "create-account"
-        ]
+        "state": { "accountId": null },
+        "visited": ["find-customer", "route-directory-result", "sign-in-required"],
+        "notVisited": ["create-account"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -72,18 +65,13 @@
           "result": "rejected",
           "reason": "missing_name"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_name",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-name"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ]
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-name"],
+        "notVisited": ["find-customer", "create-account"],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -99,18 +87,13 @@
           "result": "rejected",
           "reason": "missing_email"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_email",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-email"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ]
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-email"],
+        "notVisited": ["find-customer", "create-account"],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -126,18 +109,13 @@
           "result": "rejected",
           "reason": "missing_source_product"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_source_product",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-source-product"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ]
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-source-product"],
+        "notVisited": ["find-customer", "create-account"],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -153,15 +131,12 @@
           "result": "rejected",
           "reason": "missing_name"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_name",
-          "accountId": null
-        },
-        "notVisited": [
-          "check-email-present",
-          "find-customer"
-        ]
+        "state": { "accountId": null },
+        "notVisited": ["find-customer"],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -175,9 +150,7 @@
         "error": {
           "code": "INVALID_INPUT"
         },
-        "notVisited": [
-          "receive-registration"
-        ]
+        "notVisited": ["receive-registration"]
       }
     },
     {
@@ -198,18 +171,13 @@
           "result": "failed",
           "reason": "directory_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "directory_unavailable",
-          "accountId": null
-        },
-        "visited": [
-          "check-directory-unavailable",
-          "fail-directory-unavailable"
-        ],
-        "notVisited": [
-          "create-account"
-        ]
+        "state": { "accountId": null },
+        "visited": ["route-directory-result", "failed-directory-unavailable"],
+        "notVisited": ["create-account"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -230,77 +198,12 @@
           "result": "failed",
           "reason": "directory_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "directory_unavailable",
-          "accountId": null
-        },
-        "notVisited": [
-          "create-account"
-        ]
-      }
-    },
-    {
-      "name": "directory-response-missing-status",
-      "description": "The directory answers without a status. It is an invalid response, so no account is created (a business outcome, not a simulation error).",
-      "input": {
-        "fullName": "Alex Example",
-        "email": "alex@example.com",
-        "sourceProduct": "mobile-app"
-      },
-      "mocks": {
-        "findCustomer": {}
-      },
-      "expect": {
-        "outcome": {
-          "result": "failed",
-          "reason": "directory_invalid_response"
-        },
-        "state": {
-          "status": "failed",
-          "reason": "directory_invalid_response",
-          "accountId": null
-        },
-        "visited": [
-          "check-directory-status-readable",
-          "fail-directory-invalid-response"
-        ],
-        "notVisited": [
-          "create-account"
-        ]
-      }
-    },
-    {
-      "name": "directory-response-unrecognised-status",
-      "description": "The directory returns \"FOUND\". Statuses are case-sensitive, so this is an invalid response rather than an existing customer, and no account is created.",
-      "input": {
-        "fullName": "Alex Example",
-        "email": "alex@example.com",
-        "sourceProduct": "mobile-app"
-      },
-      "mocks": {
-        "findCustomer": {
-          "status": "FOUND"
+        "state": { "accountId": null },
+        "notVisited": ["create-account"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
         }
-      },
-      "expect": {
-        "outcome": {
-          "result": "failed",
-          "reason": "directory_invalid_response"
-        },
-        "state": {
-          "status": "failed",
-          "reason": "directory_invalid_response",
-          "accountId": null
-        },
-        "visited": [
-          "check-directory-unavailable",
-          "fail-directory-invalid-response"
-        ],
-        "notVisited": [
-          "create-account",
-          "mark-sign-in-required"
-        ]
       }
     },
     {
@@ -321,19 +224,13 @@
           "result": "failed",
           "reason": "account_creation_failed"
         },
-        "state": {
-          "status": "failed",
-          "reason": "account_creation_failed",
-          "accountId": null
-        },
-        "visited": [
-          "create-account",
-          "check-account-creation-failed",
-          "fail-account-creation"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ]
+        "state": { "accountId": null },
+        "visited": ["create-account", "route-account-result", "failed-account-creation"],
+        "notVisited": ["onboarded"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        }
       }
     },
     {
@@ -354,83 +251,13 @@
           "result": "failed",
           "reason": "account_service_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "account_service_unavailable",
-          "accountId": null
-        },
-        "visited": [
-          "check-account-service-unavailable",
-          "fail-account-service-unavailable"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ]
-      }
-    },
-    {
-      "name": "account-created-without-id",
-      "description": "The Account Service reports \"created\" but returns no account ID. The response is invalid, so the customer is not reported as onboarded.",
-      "input": {
-        "fullName": "Alex Example",
-        "email": "alex@example.com",
-        "sourceProduct": "mobile-app"
-      },
-      "mocks": {
-        "createAccount": {
-          "status": "created"
+        "state": { "accountId": null },
+        "visited": ["route-account-result", "failed-account-service-unavailable"],
+        "notVisited": ["onboarded"],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
         }
-      },
-      "expect": {
-        "outcome": {
-          "result": "failed",
-          "reason": "account_invalid_response"
-        },
-        "state": {
-          "status": "failed",
-          "reason": "account_invalid_response",
-          "accountId": null
-        },
-        "visited": [
-          "check-account-id-readable",
-          "fail-account-invalid-response"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ]
-      }
-    },
-    {
-      "name": "account-response-unrecognised-status",
-      "description": "The Account Service returns an unrecognised status (\"pending\"). It is an invalid response, not a success.",
-      "input": {
-        "fullName": "Alex Example",
-        "email": "alex@example.com",
-        "sourceProduct": "mobile-app"
-      },
-      "mocks": {
-        "createAccount": {
-          "status": "pending",
-          "accountId": "acct-0002"
-        }
-      },
-      "expect": {
-        "outcome": {
-          "result": "failed",
-          "reason": "account_invalid_response"
-        },
-        "state": {
-          "status": "failed",
-          "reason": "account_invalid_response",
-          "accountId": null
-        },
-        "visited": [
-          "check-account-creation-failed",
-          "fail-account-invalid-response"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ]
       }
     }
   ]
