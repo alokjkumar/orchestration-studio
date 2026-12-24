@@ -1,6 +1,6 @@
 {
   "name": "orchestration-studio",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "private": true,
   "description": "An AI-native environment for designing, simulating and presenting how systems behave: declarative system prototypes, a deterministic simulator and a live workflow interface.",
   "keywords": [
@@ -15,9 +15,17 @@
   ],
   "license": "MIT",
   "author": "Alok Kumar",
+  "homepage": "https://github.com/alokjkumar/orchestration-studio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alokjkumar/orchestration-studio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/alokjkumar/orchestration-studio/issues"
+  },
   "type": "module",
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22.12"
   },
   "bin": {
     "orchestration-studio": "dist/cli/main.js"
@@ -60,8 +68,9 @@
     "build:assets": "tsx scripts/build-package.ts",
     "baseline:record": "tsx scripts/record-baseline.ts",
     "prepack": "npm run build",
-    "test:acceptance": "bash scripts/acceptance.sh",
-    "preview": "npm run build && node dist/cli/main.js open"
+    "test:acceptance": "tsx scripts/acceptance.ts",
+    "preview": "npm run build && node dist/cli/main.js open",
+    "release:check": "tsx scripts/release-check.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

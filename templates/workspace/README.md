@@ -39,9 +39,11 @@ The interface and the CLI run on this machine: the server listens on 127.0.0.1 o
 
 ## Upgrading Orchestration Studio
 
-The framework version is pinned exactly in `package.json`. To upgrade, install the new version, then run the tests:
+The framework version is pinned exactly in `package.json`. To upgrade, install the new version (`latest`, or a specific version such as `1.2.0`), then run the tests:
 
 ```sh
-npm install --save-dev --save-exact "file:/path/to/orchestration-studio-<version>.tgz"
+npm install --save-dev --save-exact orchestration-studio@latest
 npx orchestration-studio test
 ```
+
+The changelog lists what changed in each version: https://github.com/alokjkumar/orchestration-studio/blob/main/CHANGELOG.md

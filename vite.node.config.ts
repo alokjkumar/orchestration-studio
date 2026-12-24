@@ -11,7 +11,7 @@ const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.u
 export default defineConfig({
   build: {
     ssr: true,
-    target: "node20",
+    target: "node22",
     outDir: path("dist"),
     emptyOutDir: false,
     sourcemap: false,

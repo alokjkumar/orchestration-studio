@@ -39,18 +39,20 @@ Run `init` in an existing directory, such as a repository you already have, and 
 | `--system <name>` | The first system's directory name. |
 | `--with-tests` | Adds vitest, for optional custom tests. |
 | `--git` | Runs `git init` (no remote is added). |
-| `--package-spec <spec>` | What to write as the dependency, e.g. `file:/path/to/orchestration-studio-<version>.tgz`. By default, the exact running version. |
+| `--package-spec <spec>` | What to write as the dependency instead of the exact running version, e.g. `file:../orchestration-studio-<version>.tgz` to test a package file that isn't published. |
 
 **Several systems.** Add a directory under `systems/`, by hand or by asking your assistant; it appears in the interface immediately. To add an example, run `npx orchestration-studio init --template <name>` in the workspace: it adds that system if `systems/<name>/` is free (`--system <other-name>` otherwise), and changes nothing else.
 
 **Versions.** The workspace pins one exact framework version in `package.json`. That version runs the CLI, the interface and the engine, and its documentation is installed with it, so your assistant always reads the docs that match. A copy of the CLI run from elsewhere hands the command to the workspace's own version.
 
-To upgrade, install the new package and test:
+To upgrade, install the new version (`latest`, or a specific version such as `1.2.0`) and test:
 
 ```sh
-npm install --save-dev --save-exact "file:/path/to/orchestration-studio-<version>.tgz"
+npm install --save-dev --save-exact orchestration-studio@latest
 npx orchestration-studio test
 ```
+
+The changelog in the source repository lists what changed in each version.
 
 **Version control.** The workspace is yours: commit `systems/` and the workspace files, and branch and review changes as you would any other project. `node_modules/` is ignored by the generated `.gitignore`.
 
