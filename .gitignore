@@ -10,3 +10,6 @@ dist/
 .claude/settings.local.json
 .vscode/
 .idea/
+
+# Implementation plans and design history are kept outside the repository.
+.claude/plans/
