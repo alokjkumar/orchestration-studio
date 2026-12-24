@@ -59,14 +59,14 @@ Input that is malformed (missing fields, wrong types, fractional amounts) is ref
 - **BR-10:** A valid fraud risk score of 80 or higher puts the transaction into **pending review** with reason `high_fraud_risk`. No funds are reserved, and compliance screening and later steps do not run.
 - **BR-11:** A valid fraud risk score below 80 continues through the existing flow unchanged.
 - **BR-13:** A fraud risk score is any number from 0 to 100 inclusive. Fractional scores are valid (for example 79.99 continues and 80.5 is high risk).
-- **BR-14:** *(Changed in format 2.)* A malformed fraud response (a missing, non-numeric or out-of-range score, or an unknown status) breaks the Fraud Scoring contract. It is no longer a business outcome: a scenario that mocks one is rejected as a configuration error (`INVALID_SCENARIO`) before it runs. The former reason `invalid_fraud_response` no longer exists. See "Service contracts".
+- **BR-14:** A malformed fraud response (a missing, non-numeric or out-of-range score, or an unknown status) breaks the Fraud Scoring contract. It is not a business outcome: a scenario that mocks one is rejected as a configuration error (`INVALID_SCENARIO`) before it runs. See "Service contracts".
 - **BR-15:** If the fraud service is unavailable (status `unavailable` or `timeout`), the transaction goes into **pending review** with reason `fraud_service_unavailable`.
 - **BR-16:** A fraud service failure is a business outcome (pending review), not a simulation error. A simulation error means the definition or scenario could not be executed (see "Service failures vs simulation errors").
 - **BR-12:** On pending review, no funds are reserved and no later step runs, whatever the reason.
 - **BR-17:** The account status is checked after the currency is validated and before the balance is retrieved.
 - **BR-18:** Only an `OPEN` account continues. Status values are case-sensitive, so `open` is not `OPEN`.
 - **BR-19:** An account that is `CLOSED`, `IN_CLOSURE` or `SEIZED` is **rejected** with reason `account_invalid_status`. The balance is not retrieved, no funds are reserved and no later step runs.
-- **BR-20:** An account service that cannot answer (`unavailable` or `timeout`) **rejects** the transaction with reason `account_status_unknown`. No later step runs. Like fraud failures (BR-16), this is a business outcome, not a simulation error. *(Changed in format 2:)* a missing, null, non-text or unrecognised status breaks the Account Service contract and is a configuration error (`INVALID_SCENARIO`), not a rejection.
+- **BR-20:** An account service that cannot answer (`unavailable` or `timeout`) **rejects** the transaction with reason `account_status_unknown`. No later step runs. Like fraud failures (BR-16), this is a business outcome, not a simulation error. A missing, null, non-text or unrecognised status breaks the Account Service contract and is a configuration error (`INVALID_SCENARIO`), not a rejection.
 
 ## Outcomes
 
@@ -95,9 +95,9 @@ Each row is its own outcome node in `system.json`, so every reason is visible in
 
 The outcome and its reason are the terminal record (BR-7); they are not copied into state.
 
-## Simplifications (Phase 1)
+## Simplifications
 
-- Mocked services return one fixed response per run. The response does not depend on the account or the amount.
+- Mocked responses do not depend on the account or the amount. The scenarios give each service one fixed response.
 - Timeouts are modelled as a response value. No real time passes.
 - This flow retries nothing, has no asynchronous steps and never releases a reservation.
 - Service failures (unavailability, timeouts) are declared response statuses that the flow branches on. No real time passes.
@@ -120,5 +120,5 @@ Every operation declares its response contract in `system.json` (statuses and th
 | Screen transaction | `passed`, `failed`, `timeout` |
 | Reserve funds | `reserved` (`reservationId`), `failed` |
 
-A mocked response that breaks a contract (an unknown status such as `open` or `FROZEN`, a missing or non-numeric score, a score outside 0–100) is a **configuration error**: the scenario is rejected with `INVALID_SCENARIO` and the exact field, before anything runs. Earlier versions modelled such responses as business outcomes (`invalid_fraud_response`, and `account_status_unknown` for a malformed status). Those cases are now checked in `transaction-processing.test.ts` ("service contracts"), and no business path depends on them.
+A mocked response that breaks a contract (an unknown status such as `open` or `FROZEN`, a missing or non-numeric score, a score outside 0–100) is a **configuration error**: the scenario is rejected with `INVALID_SCENARIO` and the exact field, before anything runs. These cases are checked in `transaction-processing.test.ts` ("service contracts"), and no business path depends on them.
 

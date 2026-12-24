@@ -15,7 +15,7 @@ import { loadSystemDir } from "orchestration-studio/testing";
 const { name: SYSTEM, definition, warnings, scenarios } = loadSystemDir(import.meta.dirname);
 
 describe(`${SYSTEM} coverage`, () => {
-  it("covers every required workshop scenario", () => {
+  it("covers every required scenario", () => {
     const names = scenarios.map((s) => s.name);
     for (const required of [
       "successful-onboarding",
