@@ -6,6 +6,11 @@
 # private (where minutes are metered, Windows x2 and macOS x10), only Linux runs automatically;
 # the full matrix runs on a manual "Run workflow" (workflow_dispatch).
 #
+# macOS capacity: free Apple-silicon runners are often short, and GitHub cancels a job that gets no
+# runner within about 15 minutes. So a pull request runs macOS with Node 24 only (Linux and Windows
+# keep all three versions), while every push to main and every manual run covers the full matrix,
+# which RELEASING.md requires before tagging. ci-rerun.yml re-runs jobs that never got a runner.
+#
 # Security: runs with a read-only token and no secrets, so pull requests from forks are tested
 # safely. It never uses pull_request_target.
 name: CI
@@ -52,6 +57,7 @@ jobs:
       matrix:
         os: ${{ fromJSON((github.event.repository.private && github.event_name != 'workflow_dispatch') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         node: [22.x, 24.x, 26.x]
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","node":"22.x"},{"os":"macos-latest","node":"26.x"}]' || '[]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

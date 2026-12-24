@@ -74,7 +74,7 @@ The first release also makes the repository public. Each gate below needs the ma
      - default workflow permissions read-only;
    - private vulnerability reporting, secret scanning and push protection, and Dependabot alerts;
    - an environment `npm-publish` with you as the required reviewer, "Prevent self-review" **off** (so a sole maintainer approves their own release), and deployment limited to tags `v*`.
-4. **Make the repository public** (approval). The full CI matrix (Linux, macOS and Windows × Node.js 22, 24 and 26) then runs on free runners. Run it on `main` (Actions > CI > Run workflow) and require it to pass before going further. Record what passed in the README's "Compatibility" section, through a pull request.
+4. **Make the repository public** (approval). The full CI matrix (Linux, macOS and Windows × Node.js 22, 24 and 26) then runs on free runners. Run it on `main` (Actions > CI > Run workflow) and require it to pass before going further. (Pull requests run macOS with Node.js 24 only; pushes to `main` and manual runs cover the full matrix, so check the run on the release commit on `main`.) Record what passed in the README's "Compatibility" section, through a pull request.
 5. **Run the pre-tag checks without `--allow-private`.** Removing `"private": true` is its own commit, in a pull request, made only once publication is authorised. Merge it, then tag `v1.0.0` on the merge commit and push the tag.
 6. **Publish manually** (approval). npm trusted publishing is configured on a package that already exists, so the first version is published by the maintainer, with two-factor authentication, from a clean clone of the tag:
    ```sh
