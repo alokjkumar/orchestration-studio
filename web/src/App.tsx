@@ -319,61 +319,64 @@ export function App() {
           {leftOpen ? "⟨" : "⟩"}
         </button>
       )}
-      <div className="segmented" role="radiogroup" aria-label="Layout">
-        <Seg on={prefs.layout === "flow"} onClick={() => dispatch({ type: "setLayout", layout: "flow" })}>
-          Workflow
-        </Seg>
-        <Seg on={prefs.layout === "swimlanes"} onClick={() => dispatch({ type: "setLayout", layout: "swimlanes" })}>
-          Swimlanes
-        </Seg>
-      </div>
-      <div className="segmented" role="radiogroup" aria-label="Subprocesses" title={hasSubprocesses ? undefined : "This system has no valid subprocesses in presentation.json"}>
-        <Seg on={hasSubprocesses && prefs.collapse.default === "collapsed" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("collapseAll")}>
-          Collapse all
-        </Seg>
-        <Seg on={hasSubprocesses && prefs.collapse.default === "expanded" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("expandAll")}>
-          Expand all
-        </Seg>
-      </div>
-      <div className="segmented" role="radiogroup" aria-label="View">
-        <Seg on={!prefs.pathOnly} onClick={() => dispatch({ type: "setPathOnly", pathOnly: false })}>
-          Full workflow
-        </Seg>
-        <Seg on={prefs.pathOnly} disabled={!hasPath} onClick={() => dispatch({ type: "setPathOnly", pathOnly: true })}>
-          Executed path only
-        </Seg>
-      </div>
-      <div className="segmented" role="radiogroup" aria-label="Layout direction">
-        <Seg on={prefs.direction === "TB"} onClick={() => dispatch({ type: "setDirection", direction: "TB" })}>
-          Vertical
-        </Seg>
-        <Seg on={prefs.direction === "LR"} onClick={() => dispatch({ type: "setDirection", direction: "LR" })}>
-          Horizontal
-        </Seg>
-      </div>
-      <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
-        Fit
-      </button>
-      {!presenter && (
-        <button className="button button--small" onClick={fitPath} disabled={!hasPath || prefs.pathOnly}>
-          Fit executed path
+      {/* Only the controls between the panel toggles wrap; the toggles stay on the ends of the top row. */}
+      <div className="toolbar__controls">
+        <div className="segmented" role="radiogroup" aria-label="Layout">
+          <Seg on={prefs.layout === "flow"} onClick={() => dispatch({ type: "setLayout", layout: "flow" })}>
+            Workflow
+          </Seg>
+          <Seg on={prefs.layout === "swimlanes"} onClick={() => dispatch({ type: "setLayout", layout: "swimlanes" })}>
+            Swimlanes
+          </Seg>
+        </div>
+        <div className="segmented" role="radiogroup" aria-label="Subprocesses" title={hasSubprocesses ? undefined : "This system has no valid subprocesses in presentation.json"}>
+          <Seg on={hasSubprocesses && prefs.collapse.default === "collapsed" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("collapseAll")}>
+            Collapse all
+          </Seg>
+          <Seg on={hasSubprocesses && prefs.collapse.default === "expanded" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("expandAll")}>
+            Expand all
+          </Seg>
+        </div>
+        <div className="segmented" role="radiogroup" aria-label="View">
+          <Seg on={!prefs.pathOnly} onClick={() => dispatch({ type: "setPathOnly", pathOnly: false })}>
+            Full workflow
+          </Seg>
+          <Seg on={prefs.pathOnly} disabled={!hasPath} onClick={() => dispatch({ type: "setPathOnly", pathOnly: true })}>
+            Executed path only
+          </Seg>
+        </div>
+        <div className="segmented" role="radiogroup" aria-label="Layout direction">
+          <Seg on={prefs.direction === "TB"} onClick={() => dispatch({ type: "setDirection", direction: "TB" })}>
+            Vertical
+          </Seg>
+          <Seg on={prefs.direction === "LR"} onClick={() => dispatch({ type: "setDirection", direction: "LR" })}>
+            Horizontal
+          </Seg>
+        </div>
+        <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
+          Fit
         </button>
-      )}
-      <span className="toolbar__spacer" />
-      {presenter && (
-        <>
-          <label className="toggle" title="Show step numbers and technical detail on the diagram">
-            <input type="checkbox" checked={prefs.details} onChange={(e) => dispatch({ type: "setDetails", details: e.target.checked })} /> Show details
-          </label>
-          <label className="toggle" title="Draw outcomes with the same result (e.g. every “rejected”) as one end point. Each reason stays on its incoming arrow.">
-            <input type="checkbox" checked={prefs.mergeOutcomes} onChange={(e) => dispatch({ type: "setMergeOutcomes", mergeOutcomes: e.target.checked })} /> Group outcomes by
-            result
-          </label>
-          <button className={`button button--small ${drawerOpen ? "is-active" : ""}`} onClick={() => setDrawerOpen(!drawerOpen)} aria-expanded={drawerOpen}>
-            ⚙ Adjust scenario
+        {!presenter && (
+          <button className="button button--small" onClick={fitPath} disabled={!hasPath || prefs.pathOnly}>
+            Fit executed path
           </button>
-        </>
-      )}
+        )}
+        <span className="toolbar__spacer" />
+        {presenter && (
+          <>
+            <label className="toggle" title="Show step numbers and technical detail on the diagram">
+              <input type="checkbox" checked={prefs.details} onChange={(e) => dispatch({ type: "setDetails", details: e.target.checked })} /> Show details
+            </label>
+            <label className="toggle" title="Draw outcomes with the same result (e.g. every “rejected”) as one end point. Each reason stays on its incoming arrow.">
+              <input type="checkbox" checked={prefs.mergeOutcomes} onChange={(e) => dispatch({ type: "setMergeOutcomes", mergeOutcomes: e.target.checked })} /> Group outcomes by
+              result
+            </label>
+            <button className={`button button--small ${drawerOpen ? "is-active" : ""}`} onClick={() => setDrawerOpen(!drawerOpen)} aria-expanded={drawerOpen}>
+              ⚙ Adjust scenario
+            </button>
+          </>
+        )}
+      </div>
       {!presenter && (
         <button className="icon-button" onClick={() => setRightOpen(!rightOpen)} title="Toggle results panel">
           {rightOpen ? "⟩" : "⟨"}
