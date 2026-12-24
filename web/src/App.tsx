@@ -1,4 +1,5 @@
 import { useReactFlow } from "@xyflow/react";
+import { ArrowDown, ArrowRight, ChevronsDownUp, ChevronsUpDown, Columns3, CornerDownRight, Focus, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Route, Rows3, Scan, Spline, Sun, Workflow as WorkflowIcon } from "lucide-react";
 import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { checkExpectations, simulate } from "../../engine/simulator";
 import type { Checkpoint, DeliveredEvent } from "../../engine/types";
@@ -316,58 +317,70 @@ export function App() {
   const toolbar = (
     <div className="toolbar" role="toolbar" aria-label="Diagram controls">
       {!presenter && (
-        <button className="icon-button" onClick={() => setLeftOpen(!leftOpen)} title="Toggle simulation panel">
-          {leftOpen ? "⟨" : "⟩"}
+        <button className="icon-button" onClick={() => setLeftOpen(!leftOpen)} data-tooltip={leftOpen ? "Hide simulation panel" : "Show simulation panel"} aria-label={leftOpen ? "Hide simulation panel" : "Show simulation panel"} aria-expanded={leftOpen}>
+          {leftOpen ? <PanelLeftClose {...ICON} /> : <PanelLeftOpen {...ICON} />}
         </button>
       )}
       {/* Only the controls between the panel toggles wrap; the toggles stay on the ends of the top row. */}
       <div className="toolbar__controls">
-        <div className="segmented" role="radiogroup" aria-label="Layout">
-          <Seg on={prefs.layout === "flow"} onClick={() => dispatch({ type: "setLayout", layout: "flow" })}>
-            Workflow
+        <div className="segmented segmented--icons" role="radiogroup" aria-label="Layout">
+          <Seg on={prefs.layout === "flow"} onClick={() => dispatch({ type: "setLayout", layout: "flow" })} label="Workflow" title="Workflow: steps in flow order">
+            <WorkflowIcon {...ICON} />
           </Seg>
-          <Seg on={prefs.layout === "swimlanes"} onClick={() => dispatch({ type: "setLayout", layout: "swimlanes" })}>
-            Swimlanes
-          </Seg>
-        </div>
-        <div className="segmented" role="radiogroup" aria-label="Subprocesses" title={hasSubprocesses ? undefined : "This system has no valid subprocesses in presentation.json"}>
-          <Seg on={hasSubprocesses && prefs.collapse.default === "collapsed" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("collapseAll")}>
-            Collapse all
-          </Seg>
-          <Seg on={hasSubprocesses && prefs.collapse.default === "expanded" && prefs.collapse.overrides.length === 0} disabled={!hasSubprocesses} onClick={() => bulk("expandAll")}>
-            Expand all
+          <Seg on={prefs.layout === "swimlanes"} onClick={() => dispatch({ type: "setLayout", layout: "swimlanes" })} label="Swimlanes" title="Swimlanes: one lane per component, each step in its owner's lane">
+            {prefs.direction === "TB" ? <Columns3 {...ICON} /> : <Rows3 {...ICON} />}
           </Seg>
         </div>
-        <div className="segmented" role="radiogroup" aria-label="View">
-          <Seg on={!prefs.pathOnly} onClick={() => dispatch({ type: "setPathOnly", pathOnly: false })}>
-            Full workflow
+        <div className="segmented segmented--icons" role="radiogroup" aria-label="Subprocesses">
+          <Seg
+            on={hasSubprocesses && prefs.collapse.default === "collapsed" && prefs.collapse.overrides.length === 0}
+            disabled={!hasSubprocesses}
+            onClick={() => bulk("collapseAll")}
+            label="Collapse all"
+            title={hasSubprocesses ? "Collapse all subprocesses into single steps" : NO_SUBPROCESSES}
+          >
+            <ChevronsDownUp {...ICON} />
           </Seg>
-          <Seg on={prefs.pathOnly} disabled={!hasPath} onClick={() => dispatch({ type: "setPathOnly", pathOnly: true })}>
-            Executed path only
-          </Seg>
-        </div>
-        <div className="segmented" role="radiogroup" aria-label="Layout direction">
-          <Seg on={prefs.direction === "TB"} onClick={() => dispatch({ type: "setDirection", direction: "TB" })}>
-            Vertical
-          </Seg>
-          <Seg on={prefs.direction === "LR"} onClick={() => dispatch({ type: "setDirection", direction: "LR" })}>
-            Horizontal
-          </Seg>
-        </div>
-        <div className="segmented" role="radiogroup" aria-label="Arrow style">
-          <Seg on={prefs.edgeStyle === "curved"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "curved" })} title="Curved arrows">
-            Curved
-          </Seg>
-          <Seg on={prefs.edgeStyle === "rectangular"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "rectangular" })} title="Arrows in horizontal and vertical runs">
-            Rectangular
+          <Seg
+            on={hasSubprocesses && prefs.collapse.default === "expanded" && prefs.collapse.overrides.length === 0}
+            disabled={!hasSubprocesses}
+            onClick={() => bulk("expandAll")}
+            label="Expand all"
+            title={hasSubprocesses ? "Expand all subprocesses to show their steps" : NO_SUBPROCESSES}
+          >
+            <ChevronsUpDown {...ICON} />
           </Seg>
         </div>
-        <button className="button button--small" onClick={() => void fitView({ padding: "32px", duration: 300 })}>
-          Fit
+        <div className="segmented segmented--icons" role="radiogroup" aria-label="View">
+          <Seg on={!prefs.pathOnly} onClick={() => dispatch({ type: "setPathOnly", pathOnly: false })} label="Full workflow" title="Full workflow: every step, with the executed path highlighted">
+            <Network {...ICON} />
+          </Seg>
+          <Seg on={prefs.pathOnly} disabled={!hasPath} onClick={() => dispatch({ type: "setPathOnly", pathOnly: true })} label="Executed path only" title={hasPath ? "Executed path only: hide the steps that didn't run" : "Executed path only (available once a run has a path)"}>
+            <Route {...ICON} />
+          </Seg>
+        </div>
+        <div className="segmented segmented--icons" role="radiogroup" aria-label="Layout direction">
+          <Seg on={prefs.direction === "TB"} onClick={() => dispatch({ type: "setDirection", direction: "TB" })} label="Vertical" title="Vertical layout: top to bottom">
+            <ArrowDown {...ICON} />
+          </Seg>
+          <Seg on={prefs.direction === "LR"} onClick={() => dispatch({ type: "setDirection", direction: "LR" })} label="Horizontal" title="Horizontal layout: left to right">
+            <ArrowRight {...ICON} />
+          </Seg>
+        </div>
+        <div className="segmented segmented--icons" role="radiogroup" aria-label="Arrow style">
+          <Seg on={prefs.edgeStyle === "curved"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "curved" })} label="Curved arrows">
+            <Spline {...ICON} />
+          </Seg>
+          <Seg on={prefs.edgeStyle === "rectangular"} onClick={() => dispatch({ type: "setEdgeStyle", edgeStyle: "rectangular" })} label="Rectangular arrows">
+            <CornerDownRight {...ICON} />
+          </Seg>
+        </div>
+        <button className="button button--small button--icon" onClick={() => void fitView({ padding: "32px", duration: 300 })} aria-label="Fit" data-tooltip="Fit the whole diagram in view">
+          <Scan {...ICON} />
         </button>
         {!presenter && (
-          <button className="button button--small" onClick={fitPath} disabled={!hasPath || prefs.pathOnly}>
-            Fit executed path
+          <button className="button button--small button--icon" onClick={fitPath} disabled={!hasPath || prefs.pathOnly} aria-label="Fit executed path" data-tooltip={prefs.pathOnly ? "Fit executed path (already showing only the path: use Fit)" : hasPath ? "Zoom to the executed path" : "Fit executed path (available once a run has a path)"}>
+            <Focus {...ICON} />
           </button>
         )}
         <span className="toolbar__spacer" />
@@ -387,8 +400,8 @@ export function App() {
         )}
       </div>
       {!presenter && (
-        <button className="icon-button" onClick={() => setRightOpen(!rightOpen)} title="Toggle results panel">
-          {rightOpen ? "⟩" : "⟨"}
+        <button className="icon-button" onClick={() => setRightOpen(!rightOpen)} data-tooltip={rightOpen ? "Hide results panel" : "Show results panel"} aria-label={rightOpen ? "Hide results panel" : "Show results panel"} aria-expanded={rightOpen}>
+          {rightOpen ? <PanelRightClose {...ICON} /> : <PanelRightOpen {...ICON} />}
         </button>
       )}
     </div>
@@ -495,15 +508,15 @@ export function App() {
           Presenter
         </Seg>
       </div>
-      <div className="segmented segmented--theme" role="radiogroup" aria-label="Colour theme">
-        <Seg on={theme === "system"} onClick={() => setTheme("system")} title="Follow the browser or system setting">
-          Auto
+      <div className="segmented segmented--icons segmented--theme" role="radiogroup" aria-label="Colour theme">
+        <Seg on={theme === "system"} onClick={() => setTheme("system")} label="Auto theme" title="Auto theme: follow the browser or system setting">
+          <Monitor {...ICON} />
         </Seg>
-        <Seg on={theme === "light"} onClick={() => setTheme("light")} title="Light theme">
-          Light
+        <Seg on={theme === "light"} onClick={() => setTheme("light")} label="Light theme">
+          <Sun {...ICON} />
         </Seg>
-        <Seg on={theme === "dark"} onClick={() => setTheme("dark")} title="Dark theme">
-          Dark
+        <Seg on={theme === "dark"} onClick={() => setTheme("dark")} label="Dark theme">
+          <Moon {...ICON} />
         </Seg>
       </div>
     </header>
@@ -673,9 +686,17 @@ export function App() {
   );
 }
 
-function Seg({ on, disabled, onClick, title, children }: { on: boolean; disabled?: boolean; onClick: () => void; title?: string; children: React.ReactNode }) {
+/** Toolbar icons: one size and stroke, hidden from screen readers (the button carries the name). */
+const ICON = { size: 16, strokeWidth: 2, "aria-hidden": true } as const;
+const NO_SUBPROCESSES = "This system has no valid subprocesses in presentation.json";
+
+/**
+ * One option of a segmented control. An icon-only option passes `label`, its accessible
+ * name, which is also its tooltip (TooltipLayer) unless `title` says more.
+ */
+function Seg({ on, disabled, onClick, title, label, children }: { on: boolean; disabled?: boolean; onClick: () => void; title?: string; label?: string; children: React.ReactNode }) {
   return (
-    <button role="radio" aria-checked={on} className={on ? "is-active" : ""} disabled={disabled} onClick={onClick} title={title}>
+    <button role="radio" aria-checked={on} className={on ? "is-active" : ""} disabled={disabled} onClick={onClick} title={label ? undefined : title} data-tooltip={label ? (title ?? label) : undefined} aria-label={label}>
       {children}
     </button>
   );

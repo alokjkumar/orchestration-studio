@@ -81,7 +81,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits, nested or overlapping subprocesses.
 
   Flag requests that need these instead of building them.
-- **Minimal dependencies:** the package's only runtime dependency is `zod`. The interface's `react`, `react-dom`, `@xyflow/react` and `@dagrejs/dagre` are bundled into `dist/web`, so they are devDependencies. The CLI and server use Node built-ins only. Ask before adding a dependency.
+- **Minimal dependencies:** the package's only runtime dependency is `zod`. The interface's `react`, `react-dom`, `@xyflow/react`, `@dagrejs/dagre` and `lucide-react` (icons) are bundled into `dist/web`, so they are devDependencies. The CLI and server use Node built-ins only. Ask before adding a dependency.
 - **Local, read-only, private.**
   - The server listens on 127.0.0.1 only and never writes.
   - It serves nothing outside `dist/web` and the allowlisted system files.

@@ -80,7 +80,7 @@ You don't need to read or write JSON, but you can: everything is plain files.
   - Ownership is shown as coloured component chips.
   - A service call with a retry policy has a "↻ up to N attempts" badge.
 - After a run, the executed path is highlighted with step numbers, and steps that didn't run are faded.
-- **Toolbar:** **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Curved / Rectangular** (arrow style; each mode remembers its own), **Fit** and **Fit executed path**.
+- **Toolbar** (icon buttons; hover for each one's name): **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Curved / Rectangular** arrows (each mode remembers its own), **Fit** and **Fit executed path**.
 
 ### Running scenarios
 
@@ -130,7 +130,7 @@ Edits to `system.json`, `scenarios.json` and `presentation.json` appear without 
 The **Workspace / Presenter** switch changes only how the system is shown. Both share the same simulation.
 
 - **Workspace** is the detailed view: simulation controls and the Trace, Node and State tabs.
-  - Drag a side panel's inner edge to resize it (or focus the edge and use the arrow keys). Double-click the edge to return to the default width. Each panel can also be hidden with the ⟨ ⟩ buttons at either end of the diagram toolbar.
+  - Drag a side panel's inner edge to resize it (or focus the edge and use the arrow keys). Double-click the edge to return to the default width. Each panel can also be hidden and shown again with the panel buttons at either end of the diagram toolbar.
   - The map in the diagram's top-right corner shows the whole workflow; drag or scroll in it to move around. **−** minimises it to a **Map** button, which reopens it.
 - **Presenter** is for screen sharing with stakeholders: a full-width canvas, large business labels, subprocesses collapsed, and a concise outcome banner.
   - **Group outcomes by result** draws all outcomes with the same result (for example every "rejected") as one, lists the reasons, and highlights the one reached.
@@ -148,7 +148,7 @@ The **Workspace / Presenter** switch changes only how the system is shown. Both 
 
 ### Light and dark themes
 
-The **Auto / Light / Dark** switch at the right of the top bar sets the colour theme in both modes.
+The theme switch at the right of the top bar (**Auto** monitor, **Light** sun, **Dark** moon) sets the colour theme in both modes.
 - **Auto**, the default, follows your browser or operating-system setting and changes with it.
 - **Light** or **Dark** overrides that setting. The choice is remembered in this browser only (its local storage), never in the workspace. Choose **Auto** to go back to the browser default.
 

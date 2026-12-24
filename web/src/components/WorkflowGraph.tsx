@@ -1,6 +1,7 @@
 import {
   Background,
   BaseEdge,
+  ControlButton,
   Controls,
   EdgeLabelRenderer,
   getSmoothStepPath,
@@ -16,6 +17,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
+import { Minus, Plus, Scan } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   callExecuted,
@@ -116,7 +118,7 @@ interface Props {
 
 export function WorkflowGraph(props: Props) {
   const { graph, baseGraph, overlay, direction, edgeStyle, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
-  const { setViewport, getViewport } = useReactFlow();
+  const { setViewport, getViewport, zoomIn, zoomOut, fitView } = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const density: Density = presenter && !details ? "compact" : "full";
 
@@ -319,7 +321,18 @@ export function WorkflowGraph(props: Props) {
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={24} size={1} color="var(--grid)" />
-        <Controls showInteractive={false} position="bottom-right" />
+        {/* Our own buttons, so they share the toolbar's icons and tooltips. */}
+        <Controls showInteractive={false} showZoom={false} showFitView={false} position="bottom-right">
+          <ControlButton onClick={() => void zoomIn({ duration: 200 })} aria-label="Zoom in" data-tooltip="Zoom in">
+            <Plus size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+          <ControlButton onClick={() => void zoomOut({ duration: 200 })} aria-label="Zoom out" data-tooltip="Zoom out">
+            <Minus size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+          <ControlButton onClick={() => void fitView({ padding: "32px", duration: 300 })} aria-label="Fit view" data-tooltip="Fit the whole diagram in view">
+            <Scan size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+        </Controls>
         {!presenter && minimap && (
           <MiniMap
             pannable
@@ -336,7 +349,7 @@ export function WorkflowGraph(props: Props) {
               onClick={onToggleMinimap}
               aria-expanded={minimap}
               aria-label={minimap ? "Minimise map" : "Show map"}
-              title={minimap ? "Minimise map" : "Show map"}
+              data-tooltip={minimap ? "Minimise map" : "Show map"}
             >
               {minimap ? "−" : "Map"}
             </button>

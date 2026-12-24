@@ -434,10 +434,19 @@ textarea {
 .icon-button {
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text-2);
   border-radius: 6px;
   width: 30px;
   height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   cursor: pointer;
+}
+.icon-button:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .link {
@@ -474,6 +483,21 @@ textarea {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+}
+/* Icon-only options: square-ish hit areas, icon centred. */
+.segmented--icons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 9px;
+}
+.button--icon {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 .segmented button:disabled {
   opacity: 0.45;
@@ -800,6 +824,13 @@ textarea {
   --xy-edge-label-background-color: var(--surface);
   --xy-edge-label-color: var(--text-2);
 }
+/* Zoom controls use Lucide (outline) icons: undo React Flow's filled, 12px icon style. */
+.react-flow__controls-button svg {
+  fill: none;
+  max-width: 14px;
+  max-height: 14px;
+}
+
 /* Minimap toggle: on the map's top-right corner, or alone when the map is minimised. */
 .react-flow__panel.minimap-toggle-panel {
   z-index: 6;
@@ -1306,10 +1337,6 @@ textarea {
 }
 .segmented--mode button {
   font-weight: 600;
-}
-.segmented--theme button {
-  padding: 4px 8px;
-  font-size: 12px;
 }
 .button.is-active {
   background: var(--accent-soft);
@@ -2024,4 +2051,33 @@ div.wf-node__merged {
   background: var(--danger-soft);
   border-bottom-color: var(--danger-border);
   color: var(--danger-text);
+}
+
+/* Tooltips for icon controls (TooltipLayer): rendered at the top level, above everything. */
+.tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: light-dark(#1c2330, #e4e8ef);
+  color: light-dark(#ffffff, #1c2330);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow) 25%, transparent);
+  pointer-events: none;
+  white-space: normal;
+  animation: tooltip-in 0.1s ease-out;
+}
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    animation: none;
+  }
 }
