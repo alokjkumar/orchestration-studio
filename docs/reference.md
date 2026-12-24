@@ -328,12 +328,16 @@ The interface validates the file against the definition. A subprocess that break
                                                                    // or: "suspended": { "node": "await-email-verification" }
         "state": { "reservedAmount": 0 },                          // subset of final state
         "visited": ["check-funds"],
-        "notVisited": ["screen-compliance", "reserve-funds"]
+        "notVisited": ["screen-compliance", "reserve-funds"],
+        "calls": { "getBalance": 1, "reserveFunds": 0 },          // exact call count per listed operation
+        "callOrder": ["getAccountStatus", "getBalance"]            // the exact, ordered sequence of all calls
       }
     }
   ]
 }
 ```
+
+`calls` and `callOrder` assert service interactions without naming nodes, so they survive a renamed or restructured workflow. They complement `state` rather than replace it: "`reserveFunds` was not called" and "`reservedAmount` is 0" are different guarantees. Keep `visited`/`notVisited` for paths that matter to the business and involve no service call.
 
 ### Mock sequences
 
@@ -354,7 +358,7 @@ A mock is either one response object, returned on **every** call, or a **non-emp
 - Operations without a mock use their default response on every call, as before.
 
 `validateScenarioFile(system, json)` checks:
-- that expectations only reference existing nodes and state keys;
+- that expectations only reference existing nodes, state keys and operations (`calls`, `callOrder`);
 - that mocks only target declared operations, and that every sequence is a non-empty array of objects (e.g. `mocks.createAccount[1]` must be an object);
 - that scenario events are declared, and that `expect.suspended.node` is a wait node (payload contents are checked when the event is delivered, so a scenario can expect `INVALID_EVENT`);
 - that `expect` has exactly one of `outcome`, `error` and `suspended`;

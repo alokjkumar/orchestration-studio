@@ -296,6 +296,23 @@ describe("scenario files", () => {
     expect(messages).toContain('unknown node "gone"');
   });
 
+  it("rejects unknown operations in call expectations", () => {
+    const result = validateScenarioFile(
+      system,
+      scenario({ outcome: { result: "accepted" }, calls: { chargeCard: 1, getBalance: -1 }, callOrder: ["getBalance", "refund"] }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.map((e) => e.path)).toEqual(expect.arrayContaining(["scenarios[0].expect.calls.getBalance"]));
+    const ok = validateScenarioFile(system, scenario({ outcome: { result: "accepted" }, calls: { chargeCard: 1 }, callOrder: ["refund"] }));
+    expect(ok.ok).toBe(false);
+    if (ok.ok) return;
+    expect(ok.errors).toEqual([
+      { path: "scenarios[0] (s).expect.calls.chargeCard", message: 'unknown operation "chargeCard"' },
+      { path: "scenarios[0] (s).expect.callOrder[0]", message: 'unknown operation "refund"' },
+    ]);
+  });
+
   it("rejects unknown mock operations, outcome results and error codes", () => {
     const result = validateScenarioFile(
       system,

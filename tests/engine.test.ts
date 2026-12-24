@@ -324,6 +324,19 @@ describe("checkExpectations", () => {
       'expected node "screen-compliance" not to be visited',
     ]);
   });
+
+  it("checks operation call counts and the exact call order", () => {
+    const result = simulate(loadReferenceSystem(), {});
+    const called = result.trace.flatMap((e) => (e.nodeType === "service" ? [e.operation.id] : []));
+    expect(checkExpectations(result, { outcome: { result: "accepted" }, calls: { reserveFunds: 1 }, callOrder: called })).toEqual([]);
+    expect(
+      checkExpectations(result, { outcome: { result: "accepted" }, calls: { reserveFunds: 0, getBalance: 2 }, callOrder: ["reserveFunds"] }),
+    ).toEqual([
+      'expected 0 calls to "reserveFunds", got 1',
+      'expected 2 calls to "getBalance", got 1',
+      `expected calls in order [reserveFunds], got [${called.join(", ")}]`,
+    ]);
+  });
 });
 
 describe("execution trace content", () => {

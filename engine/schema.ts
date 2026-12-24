@@ -308,6 +308,10 @@ const ExpectationSchema = z
     state: z.record(Identifier, PrimitiveSchema).optional(),
     visited: z.array(Identifier).optional(),
     notVisited: z.array(Identifier).optional(),
+    /** Operation id → exact number of calls in the run. Unlisted operations are not checked. */
+    calls: z.record(Identifier, z.number().int().nonnegative()).optional(),
+    /** The exact, ordered sequence of operations called in the run. */
+    callOrder: z.array(Identifier).optional(),
   })
   .refine((e) => [e.outcome, e.error, e.suspended].filter((x) => x !== undefined).length === 1, {
     message: 'must specify exactly one of "outcome", "error" or "suspended"',
@@ -397,6 +401,12 @@ export function validateScenarioFile(system: SystemDefinition, raw: unknown): Sc
         if (!nodeIds.has(id)) errors.push({ path: `${at}.expect.${list}[${j}]`, message: `unknown node "${id}"` });
       });
     }
+    for (const op of Object.keys(expect.calls ?? {})) {
+      if (!operationIds.has(op)) errors.push({ path: `${at}.expect.calls.${op}`, message: `unknown operation "${op}"` });
+    }
+    (expect.callOrder ?? []).forEach((op, j) => {
+      if (!operationIds.has(op)) errors.push({ path: `${at}.expect.callOrder[${j}]`, message: `unknown operation "${op}"` });
+    });
   });
 
   return errors.length > 0 ? { ok: false, errors } : { ok: true, scenarios: parsed.data.scenarios };

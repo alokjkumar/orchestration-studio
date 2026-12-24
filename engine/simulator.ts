@@ -924,5 +924,13 @@ export function checkExpectations(result: SimulationResult, expectation: Scenari
   const visited = new Set(result.trace.map((entry) => entry.nodeId));
   for (const id of expectation.visited ?? []) if (!visited.has(id)) failures.push(`expected node "${id}" to be visited`);
   for (const id of expectation.notVisited ?? []) if (visited.has(id)) failures.push(`expected node "${id}" not to be visited`);
+  const called = result.trace.flatMap((entry) => (entry.nodeType === "service" ? [entry.operation.id] : []));
+  for (const [op, expected] of Object.entries(expectation.calls ?? {})) {
+    const count = called.filter((id) => id === op).length;
+    if (count !== expected) failures.push(`expected ${expected} ${expected === 1 ? "call" : "calls"} to "${op}", got ${count}`);
+  }
+  if (expectation.callOrder && JSON.stringify(expectation.callOrder) !== JSON.stringify(called)) {
+    failures.push(`expected calls in order [${expectation.callOrder.join(", ")}], got [${called.join(", ")}]`);
+  }
   return failures;
 }
