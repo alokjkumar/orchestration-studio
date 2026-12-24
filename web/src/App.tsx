@@ -389,7 +389,7 @@ export function App() {
             <label className="toggle" title="Show step numbers and technical detail on the diagram">
               <input type="checkbox" checked={prefs.details} onChange={(e) => dispatch({ type: "setDetails", details: e.target.checked })} /> Show details
             </label>
-            <label className="toggle" title="Draw outcomes with the same result (e.g. every “rejected”) as one end point. Each reason stays on its incoming arrow.">
+            <label className="toggle" title="Draw outcomes with the same result (e.g. every “rejected”) as one end point, listing its reasons and highlighting the one reached.">
               <input type="checkbox" checked={prefs.mergeOutcomes} onChange={(e) => dispatch({ type: "setMergeOutcomes", mergeOutcomes: e.target.checked })} /> Group outcomes by
               result
             </label>
