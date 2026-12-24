@@ -106,7 +106,7 @@ function publish(requested: string): void {
   check(requested === tag, `tag ${requested} equals v<package.json version>`, `tag ${requested} does not match package.json version ${version} (expected ${tag})`);
   const type = git(["cat-file", "-t", `refs/tags/${requested}`]).out;
   check(type === "tag", `${requested} is an annotated tag`, type === "" ? `tag ${requested} does not exist` : `${requested} is a lightweight tag; release tags are annotated (git tag -a)`);
-  const tagged = git(["rev-parse", `${requested}^{commit}`]).out;
+  const tagged = git(["rev-parse", "--verify", "--quiet", `refs/tags/${requested}^{commit}`]).out;
   const head = git(["rev-parse", "HEAD"]).out;
   check(tagged !== "" && tagged === head, `HEAD is the tagged commit ${tagged.slice(0, 7)}`, `HEAD (${head.slice(0, 7)}) is not the commit tagged ${requested} (${tagged.slice(0, 7) || "none"})`);
   const main = git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]).out ? "origin/main" : "main";
