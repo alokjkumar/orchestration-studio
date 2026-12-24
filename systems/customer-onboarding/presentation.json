@@ -1,57 +1,25 @@
 {
   "subprocesses": [
     {
-      "id": "validate-registration",
-      "label": "Validate registration",
-      "description": "Name, email and originating product must all be provided.",
-      "nodes": [
-        "check-name-present",
-        "check-email-present",
-        "check-source-product-present",
-        "reject-missing-name",
-        "reject-missing-email",
-        "reject-missing-source-product"
-      ],
-      "exits": [{ "to": "rejected", "label": "Details missing" }]
-    },
-    {
       "id": "check-existing-customer",
       "label": "Check for existing customer",
       "description": "Ask the Customer Directory whether an account already exists for this email. Only a definite \"no account\" continues to account creation.",
-      "nodes": [
-        "find-customer",
-        "check-directory-status-readable",
-        "check-customer-exists",
-        "check-customer-not-found",
-        "check-directory-unavailable",
-        "mark-sign-in-required",
-        "fail-directory-unavailable",
-        "fail-directory-invalid-response"
-      ],
+      "nodes": ["find-customer", "route-directory-result"],
       "exits": [
+        { "to": "create-account", "label": "No account" },
         { "to": "sign-in-required", "label": "Already registered" },
-        { "to": "failed", "label": "Directory could not answer" }
+        { "to": "failed-directory-unavailable", "label": "Directory could not answer" }
       ]
     },
     {
       "id": "create-customer-account",
       "label": "Create account",
       "description": "Ask the Account Service to create the account and record the new account ID.",
-      "nodes": [
-        "create-account",
-        "check-account-status-readable",
-        "check-account-created",
-        "check-account-id-readable",
-        "check-account-service-unavailable",
-        "check-account-creation-failed",
-        "mark-onboarded",
-        "fail-account-service-unavailable",
-        "fail-account-creation",
-        "fail-account-invalid-response"
-      ],
+      "nodes": ["create-account", "route-account-result"],
       "exits": [
         { "to": "onboarded", "label": "Account created" },
-        { "to": "failed", "label": "Account not created" }
+        { "to": "failed-account-creation", "label": "Account refused" },
+        { "to": "failed-account-service-unavailable", "label": "Account Service could not answer" }
       ]
     }
   ]

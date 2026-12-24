@@ -13,17 +13,8 @@
           "result": "onboarded",
           "reason": null
         },
-        "state": {
-          "status": "onboarded",
-          "reason": null,
-          "accountId": "acct-0001"
-        },
-        "visited": [
-          "find-customer",
-          "check-customer-not-found",
-          "create-account",
-          "mark-onboarded"
-        ],
+        "state": { "accountId": "acct-0001" },
+        "visited": ["find-customer", "route-directory-result", "create-account", "onboarded"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 1
@@ -52,19 +43,9 @@
           "result": "sign_in_required",
           "reason": "account_exists"
         },
-        "state": {
-          "status": "sign_in_required",
-          "reason": "account_exists",
-          "accountId": null
-        },
-        "visited": [
-          "find-customer",
-          "check-customer-exists",
-          "mark-sign-in-required"
-        ],
-        "notVisited": [
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "visited": ["find-customer", "route-directory-result", "sign-in-required"],
+        "notVisited": ["create-account"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 0
@@ -84,18 +65,9 @@
           "result": "rejected",
           "reason": "missing_name"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_name",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-name"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-name"],
+        "notVisited": ["find-customer", "create-account"],
         "calls": {
           "findCustomer": 0,
           "createAccount": 0
@@ -115,18 +87,9 @@
           "result": "rejected",
           "reason": "missing_email"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_email",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-email"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-email"],
+        "notVisited": ["find-customer", "create-account"],
         "calls": {
           "findCustomer": 0,
           "createAccount": 0
@@ -146,18 +109,9 @@
           "result": "rejected",
           "reason": "missing_source_product"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_source_product",
-          "accountId": null
-        },
-        "visited": [
-          "reject-missing-source-product"
-        ],
-        "notVisited": [
-          "find-customer",
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "visited": ["rejected-missing-source-product"],
+        "notVisited": ["find-customer", "create-account"],
         "calls": {
           "findCustomer": 0,
           "createAccount": 0
@@ -177,15 +131,8 @@
           "result": "rejected",
           "reason": "missing_name"
         },
-        "state": {
-          "status": "rejected",
-          "reason": "missing_name",
-          "accountId": null
-        },
-        "notVisited": [
-          "check-email-present",
-          "find-customer"
-        ],
+        "state": { "accountId": null },
+        "notVisited": ["find-customer"],
         "calls": {
           "findCustomer": 0,
           "createAccount": 0
@@ -203,9 +150,7 @@
         "error": {
           "code": "INVALID_INPUT"
         },
-        "notVisited": [
-          "receive-registration"
-        ]
+        "notVisited": ["receive-registration"]
       }
     },
     {
@@ -226,18 +171,9 @@
           "result": "failed",
           "reason": "directory_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "directory_unavailable",
-          "accountId": null
-        },
-        "visited": [
-          "check-directory-unavailable",
-          "fail-directory-unavailable"
-        ],
-        "notVisited": [
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "visited": ["route-directory-result", "failed-directory-unavailable"],
+        "notVisited": ["create-account"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 0
@@ -262,14 +198,8 @@
           "result": "failed",
           "reason": "directory_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "directory_unavailable",
-          "accountId": null
-        },
-        "notVisited": [
-          "create-account"
-        ],
+        "state": { "accountId": null },
+        "notVisited": ["create-account"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 0
@@ -294,19 +224,9 @@
           "result": "failed",
           "reason": "account_creation_failed"
         },
-        "state": {
-          "status": "failed",
-          "reason": "account_creation_failed",
-          "accountId": null
-        },
-        "visited": [
-          "create-account",
-          "check-account-creation-failed",
-          "fail-account-creation"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ],
+        "state": { "accountId": null },
+        "visited": ["create-account", "route-account-result", "failed-account-creation"],
+        "notVisited": ["onboarded"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 1
@@ -331,18 +251,9 @@
           "result": "failed",
           "reason": "account_service_unavailable"
         },
-        "state": {
-          "status": "failed",
-          "reason": "account_service_unavailable",
-          "accountId": null
-        },
-        "visited": [
-          "check-account-service-unavailable",
-          "fail-account-service-unavailable"
-        ],
-        "notVisited": [
-          "mark-onboarded"
-        ],
+        "state": { "accountId": null },
+        "visited": ["route-account-result", "failed-account-service-unavailable"],
+        "notVisited": ["onboarded"],
         "calls": {
           "findCustomer": 1,
           "createAccount": 1

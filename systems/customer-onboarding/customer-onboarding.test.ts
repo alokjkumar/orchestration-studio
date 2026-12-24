@@ -62,9 +62,8 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
   const creation = calls("createAccount")[0];
   const creationResponse = creation?.nodeType === "service" ? creation.response : undefined;
 
-  it("keeps the terminal status consistent with the outcome (BR-7)", () => {
-    if (result.status !== "completed") return;
-    expect(result.finalState?.status).toBe(result.outcome.result);
+  it("records the terminal result only as the outcome: the state holds the account ID only (BR-7)", () => {
+    expect(Object.keys(definition.initialState as object)).toEqual(["accountId"]);
   });
 
   it("calls no service for an incomplete registration (BR-1)", () => {
@@ -83,13 +82,23 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
     expect(calls("createAccount")).toEqual([]);
   });
 
-  it("onboards only on 'created' with an account ID, and records exactly that ID (BR-4, BR-7)", () => {
+  it("onboards only on 'created', and records exactly the returned account ID (BR-4, BR-7)", () => {
     if (result.status !== "completed") return;
     const onboarded = result.outcome.result === "onboarded";
-    const trustworthy = creationResponse?.status === "created" && typeof creationResponse.accountId === "string";
-    expect(onboarded).toBe(trustworthy);
+    expect(onboarded).toBe(creationResponse?.status === "created");
     expect(result.finalState?.accountId).toBe(onboarded ? creationResponse!.accountId : null);
-    expect(result.finalState?.reason === null).toBe(onboarded);
+    expect(result.outcome.reason === null).toBe(onboarded);
+  });
+
+  it("records why onboarding failed, by cause (BR-5)", () => {
+    if (result.status !== "completed" || result.outcome.result !== "failed") return;
+    const cause =
+      directoryStatus === "unavailable" || directoryStatus === "timeout"
+        ? "directory_unavailable"
+        : creationResponse?.status === "failed"
+          ? "account_creation_failed"
+          : "account_service_unavailable";
+    expect(result.outcome.reason).toBe(cause);
   });
 
   it("calls each service at most once (BR-6)", () => {
