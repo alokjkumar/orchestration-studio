@@ -1,0 +1,62 @@
+# macOS on main: the package acceptance test on macOS (Apple silicon) with Node.js 22, 24 and 26,
+# for every push to main and on a manual "Run workflow".
+#
+# It is separate from CI (ci.yml) so that a shortage of free macOS runners, where GitHub cancels a job
+# that gets no runner within about 15 minutes, never holds up or turns red the main CI run. Pull
+# requests are not affected: they run macOS with Node 24 in CI, and that job must pass to merge.
+# ci-rerun.yml re-runs jobs here that never got a runner. Before tagging a release, check this
+# workflow's run on the merge commit (RELEASING.md).
+#
+# Cost and security: as ci.yml (standard free runners, a read-only token, no secrets).
+name: CI (macOS)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance:
+    name: Package acceptance (macos-latest, Node ${{ matrix.node }})
+    # While the repository is private, macOS minutes are metered (x10): manual runs only.
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.x, 24.x, 26.x]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:acceptance
+
+  macos-ok:
+    # Makes a run with a job that never got a runner end as "failure" (so ci-rerun.yml re-runs it),
+    # distinct from "cancelled", which is a run superseded by a newer push. Required by nothing.
+    name: macOS passed
+    if: ${{ always() && (!github.event.repository.private || github.event_name == 'workflow_dispatch') }}
+    needs: [acceptance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every macOS job to have passed
+        env:
+          RESULT: ${{ needs.acceptance.result }}
+        run: |
+          echo "Result: $RESULT"
+          [ "$RESULT" = "success" ]

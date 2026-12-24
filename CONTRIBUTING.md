@@ -86,7 +86,7 @@ Every change reaches `main` through a pull request, including the maintainer's o
    - also `npm run test:acceptance` if packaging, the CLI or the workspace file API changed. `ACCEPTANCE_DOCKER=1` adds Linux containers when Docker is running.
 4. Review the documentation (see "Documentation review" below).
 5. Open the pull request and fill in its template, including **Documentation impact**.
-6. CI must pass. It runs the tests, the typecheck, the build and the package acceptance test on Linux and Windows with Node.js 22, 24 and 26, and on macOS with Node.js 24, and checks that the description records the documentation impact. (Free macOS runners are often short, so pull requests run one macOS job; every push to `main` runs all three. A job that never got a runner is re-run automatically, up to twice.) The maintainer reviews the change and its documentation, then merges with a merge commit.
+6. CI must pass. It runs the tests, the typecheck, the build and the package acceptance test on Linux and Windows with Node.js 22, 24 and 26, and on macOS with Node.js 24, and checks that the description records the documentation impact. (Free macOS runners are often short, so pull requests run one macOS job, which must pass. After merging, the "CI (macOS)" workflow runs all three Node.js versions on `main` without holding anything up. A job that never got a runner is re-run automatically, up to twice.) The maintainer reviews the change and its documentation, then merges with a merge commit.
 
 `experiment/` branches are not merged into `main` as they are. If an experiment succeeds, redo it properly on a `feature/` or `fix/` branch.
 
