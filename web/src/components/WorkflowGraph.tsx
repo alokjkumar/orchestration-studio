@@ -16,6 +16,7 @@ import {
   type EdgeProps,
   type Node,
   type NodeProps,
+  type Viewport,
 } from "@xyflow/react";
 import { Minus, Plus, Scan } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
@@ -114,10 +115,26 @@ interface Props {
   /** Whether the minimap (Workspace only) is open; it can be minimised to a button. */
   minimap: boolean;
   onToggleMinimap: () => void;
+  /**
+   * Export rendering: no grid, controls or map, and a fixed viewport. Without `viewport`
+   * the whole diagram is drawn at 100% with a margin. `onReady` reports the size to draw
+   * at and how many nodes and edges to wait for.
+   */
+  capture?: { viewport?: Viewport; onReady: (info: CaptureInfo) => void };
 }
 
+export interface CaptureInfo {
+  width: number;
+  height: number;
+  nodes: number;
+  edges: number;
+}
+
+/** The margin around an exported full diagram. */
+export const CAPTURE_MARGIN = 32;
+
 export function WorkflowGraph(props: Props) {
-  const { graph, baseGraph, overlay, direction, edgeStyle, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
+  const { graph, baseGraph, overlay, direction, edgeStyle, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap, capture } = props;
   const { setViewport, getViewport, zoomIn, zoomOut, fitView } = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const density: Density = presenter && !details ? "compact" : "full";
@@ -279,7 +296,7 @@ export function WorkflowGraph(props: Props) {
   useEffect(() => {
     const el = container.current;
     const trigger = laidOut.nodes.find((n) => n.nodeType === "trigger") ?? laidOut.nodes[0];
-    if (!el || !trigger) return;
+    if (!el || !trigger || capture) return;
     const { width, height } = el.getBoundingClientRect();
     const pad = 24;
     const readable = presenter ? PRESENTER_READABLE_ZOOM : READABLE_ZOOM;
@@ -304,8 +321,25 @@ export function WorkflowGraph(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, direction, showPathOnly, layout, density, setViewport]);
 
+  // Export: a fixed viewport, then report what to wait for before capturing.
+  const captureRef = useRef(capture);
+  captureRef.current = capture;
+  useEffect(() => {
+    const c = captureRef.current;
+    if (!c) return;
+    const viewport = c.viewport ?? { x: CAPTURE_MARGIN, y: CAPTURE_MARGIN, zoom: 1 };
+    void setViewport(viewport, { duration: 0 });
+    const el = container.current?.getBoundingClientRect();
+    c.onReady({
+      width: c.viewport ? (el?.width ?? 0) : Math.ceil(laidOut.width + CAPTURE_MARGIN * 2),
+      height: c.viewport ? (el?.height ?? 0) : Math.ceil(laidOut.height + CAPTURE_MARGIN * 2),
+      nodes: nodes.length,
+      edges: edges.length,
+    });
+  }, [laidOut, nodes.length, edges.length, setViewport]);
+
   return (
-    <div ref={container} className={`graph ${stale ? "graph--stale" : ""} ${presenter ? "graph--presenter" : ""}`}>
+    <div ref={container} className={`graph ${stale && !capture ? "graph--stale" : ""} ${presenter ? "graph--presenter" : ""} ${capture ? "graph--capture" : ""}`}>
       <ReactFlow<AnyFlowNode, RoutedFlowEdge>
         nodes={nodes}
         edges={edges}
@@ -320,9 +354,9 @@ export function WorkflowGraph(props: Props) {
         maxZoom={2}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={24} size={1} color="var(--grid)" />
+        {!capture && <Background gap={24} size={1} color="var(--grid)" />}
         {/* Our own buttons, so they share the toolbar's icons and tooltips. */}
-        <Controls showInteractive={false} showZoom={false} showFitView={false} position="bottom-right">
+        {!capture && <Controls showInteractive={false} showZoom={false} showFitView={false} position="bottom-right">
           <ControlButton onClick={() => void zoomIn({ duration: 200 })} aria-label="Zoom in" data-tooltip="Zoom in">
             <Plus size={14} strokeWidth={2.25} aria-hidden />
           </ControlButton>
@@ -332,8 +366,8 @@ export function WorkflowGraph(props: Props) {
           <ControlButton onClick={() => void fitView({ padding: "32px", duration: 300 })} aria-label="Fit view" data-tooltip="Fit the whole diagram in view">
             <Scan size={14} strokeWidth={2.25} aria-hidden />
           </ControlButton>
-        </Controls>
-        {!presenter && minimap && (
+        </Controls>}
+        {!presenter && minimap && !capture && (
           <MiniMap
             pannable
             zoomable
@@ -342,7 +376,7 @@ export function WorkflowGraph(props: Props) {
           />
         )}
         {/* After the minimap, so it sits on top of the map's corner. */}
-        {!presenter && (
+        {!presenter && !capture && (
           <Panel position="top-right" className="minimap-toggle-panel">
             <button
               className={`minimap-toggle ${minimap ? "" : "minimap-toggle--closed"}`}

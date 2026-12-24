@@ -146,6 +146,18 @@ The **Workspace / Presenter** switch changes only how the system is shown. Both 
   - Groupings never change the simulation.
 - **Swimlanes** give each component its own lane. Each step sits in the lane of the component that owns it. A service call is drawn as an arrow to an operation pill in the target component's lane. The pill means "this operation was called (mocked)"; it is not a step of the workflow.
 
+### Exporting the diagram
+
+The **Export** button (download icon), between the Workspace / Presenter switch and the theme switch, saves the diagram as a file.
+- **Format:** **PDF** (one page the size of the diagram), **SVG** or **JPG**. The SVG reproduces the on-screen look exactly in browsers; design tools that don't support embedded HTML may show it incompletely, so use the PDF or JPG there.
+- **Contents:**
+  - **Full workflow:** every step, with the executed path highlighted.
+  - **Executed path only:** just the steps that ran (available once a run has a path).
+  - **Current view:** exactly the area on screen, at its current zoom.
+- **Look:** **Workspace** or **Presenter**, with that mode's own layout, arrows, expanded or collapsed subprocesses, details and grouped outcomes, whichever mode is on screen. **Current view** always uses the mode on screen.
+- Exports always use the light theme. The file is made in your browser and downloaded directly; nothing is uploaded or written to the workspace. It is named after the system, scenario, contents and look, for example `transaction-processing-successful-transaction-executed-path-presenter.pdf`.
+- Export is unavailable while a definition file is invalid.
+
 ### Light and dark themes
 
 The theme switch at the right of the top bar (**Auto** monitor, **Light** sun, **Dark** moon) sets the colour theme in both modes.
