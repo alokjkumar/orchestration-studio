@@ -28,6 +28,13 @@ export function serviceInteractionsRaw(): any {
   return JSON.parse(readFileSync(SERVICE_INTERACTIONS_PATH, "utf8"));
 }
 
+const MODELLING_CONSTRUCTS_PATH = new URL("../../../tests/fixtures/modelling-constructs.json", import.meta.url);
+
+/** The frozen modelling-constructs fixture: contracts, every decision form, a retry, computed values and an outcome set. */
+export function modellingConstructsRaw(): any {
+  return JSON.parse(readFileSync(MODELLING_CONSTRUCTS_PATH, "utf8"));
+}
+
 /** A valid grouping of the fixture's submit attempts (both submit nodes) into one subprocess. */
 export function serviceInteractionsPresentation(): any {
   return {

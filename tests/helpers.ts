@@ -44,6 +44,15 @@ export function loadAsyncFlowSystem(): any {
   return loadJson(join(FIXTURES_DIR, "async-flow.json"));
 }
 
+/**
+ * A fresh copy of the frozen modelling-constructs fixture: an order flow that uses
+ * service contracts, every decision form, a declarative retry, computed values and an
+ * outcome set.
+ */
+export function loadModellingConstructsSystem(): any {
+  return loadJson(join(FIXTURES_DIR, "modelling-constructs.json"));
+}
+
 /** A small valid system for engine tests that need only a trigger, a decision and two outcomes. */
 export function minimalSystem(): any {
   return {
