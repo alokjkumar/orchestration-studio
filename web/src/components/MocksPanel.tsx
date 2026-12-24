@@ -95,8 +95,8 @@ function OperationCard({
         <span className="op-card__title">
           <span className="chip chip--small" style={{ ["--chip" as string]: componentColor(component) }}>
             {system.components[component]?.label ?? operation.component}
-          </span>{" "}
-          {operation.label}
+          </span>
+          <span className="op-card__operation">{operation.label}</span>
         </span>
         <span className={`op-card__state op-card__state--${draft.mode}`}>{summary}</span>
         {overridden && <span className="badge badge--edited">edited</span>}

@@ -663,11 +663,21 @@ textarea {
   color: var(--muted);
   width: 12px;
 }
+/* The component chip, with the operation on its own line below it. */
 .op-card__title {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   font-weight: 600;
 }
+.op-card__operation {
+  overflow-wrap: anywhere;
+}
 .op-card__state {
+  flex-shrink: 0;
   font-size: 11.5px;
   color: var(--muted);
 }
