@@ -144,6 +144,12 @@ The **Workspace / Presenter** switch changes only how the system is shown. Both 
   - Groupings never change the simulation.
 - **Swimlanes** give each component its own lane. Each step sits in the lane of the component that owns it. A service call is drawn as an arrow to an operation pill in the target component's lane. The pill means "this operation was called (mocked)"; it is not a step of the workflow.
 
+### Light and dark themes
+
+The **Auto / Light / Dark** switch at the right of the top bar sets the colour theme in both modes.
+- **Auto**, the default, follows your browser or operating-system setting and changes with it.
+- **Light** or **Dark** overrides that setting. The choice is remembered in this browser only (its local storage), never in the workspace. Choose **Auto** to go back to the browser default.
+
 The interface supports current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more. It isn't designed for mobile.
 
 ## Testing
