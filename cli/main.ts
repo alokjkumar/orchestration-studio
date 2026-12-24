@@ -196,6 +196,7 @@ function printDocs(): number {
   console.log(`Orchestration Studio ${version} documentation:`);
   console.log(`  Modelling guide: ${join(dir, "modelling-guide.md")}`);
   console.log(`  Reference:       ${join(dir, "reference.md")}`);
+  console.log(`  Migration (1→2): ${join(dir, "migration-v2.md")}`);
   return 0;
 }
 
