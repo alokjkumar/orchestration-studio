@@ -78,8 +78,12 @@ function run(command, args, { cwd, extraEnv = {} } = {}) {
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error) throw result.error;
-  return { status: result.status, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  // Checks match plain text: tools colour their output when the environment asks for it
+  // (FORCE_COLOR, which CI runners may set), even though it is captured here.
+  return { status: result.status, out: stripColour(`${result.stdout ?? ""}${result.stderr ?? ""}`) };
 }
+
+const stripColour = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 
 /** Run and require exit code 0. */
 function ok(command, args, options, what) {
