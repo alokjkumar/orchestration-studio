@@ -6,8 +6,8 @@
       "input": { "amount": 2500, "currency": "GBP", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
-        "visited": ["get-account-status", "check-account-open", "get-balance", "score-fraud-risk", "check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"],
+        "state": { "availableBalance": 7500, "reservedAmount": 2500 },
+        "visited": ["get-account-status", "route-account-status", "get-balance", "score-fraud-risk", "assess-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 },
         "callOrder": ["getAccountStatus", "getBalance", "scoreTransaction", "screenTransaction", "reserveFunds"]
       }
@@ -18,8 +18,8 @@
       "input": { "amount": 0, "currency": "GBP", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "notVisited": ["get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 0, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -29,8 +29,8 @@
       "input": { "amount": -100, "currency": "GBP", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "rejected", "reason": "invalid_amount" },
-        "state": { "status": "rejected", "reservedAmount": 0 },
-        "notVisited": ["check-currency", "get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
+        "state": { "reservedAmount": 0 },
+        "notVisited": ["get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 0, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -40,8 +40,8 @@
       "input": { "amount": 2500, "currency": "JPY", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "rejected", "reason": "unsupported_currency" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0 },
-        "notVisited": ["get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "notVisited": ["get-account-status", "get-balance", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 0, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -52,9 +52,9 @@
       "mocks": { "getAccountStatus": { "status": "CLOSED" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "account_invalid_status" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
-        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
-        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "visited": ["validate-request", "get-account-status", "rejected-account-invalid-status"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted", "rejected-account-status-unknown"],
         "calls": { "getAccountStatus": 1, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -65,9 +65,9 @@
       "mocks": { "getAccountStatus": { "status": "IN_CLOSURE" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "account_invalid_status" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
-        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
-        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "visited": ["validate-request", "get-account-status", "rejected-account-invalid-status"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted", "rejected-account-status-unknown"],
         "calls": { "getAccountStatus": 1, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -78,9 +78,9 @@
       "mocks": { "getAccountStatus": { "status": "SEIZED" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "account_invalid_status" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_invalid_status", "reviewReason": null },
-        "visited": ["check-currency", "get-account-status", "reject-account-invalid-status", "rejected"],
-        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-status-unknown"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "visited": ["validate-request", "get-account-status", "rejected-account-invalid-status"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted", "rejected-account-status-unknown"],
         "calls": { "getAccountStatus": 1, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -91,9 +91,9 @@
       "mocks": { "getAccountStatus": { "status": "unavailable" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "account_status_unknown" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
-        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
-        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "visited": ["validate-request", "get-account-status", "rejected-account-status-unknown"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted", "rejected-account-invalid-status"],
         "calls": { "getAccountStatus": 1, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -104,9 +104,9 @@
       "mocks": { "getAccountStatus": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "account_status_unknown" },
-        "state": { "status": "rejected", "availableBalance": 0, "reservedAmount": 0, "rejectionReason": "account_status_unknown", "reviewReason": null },
-        "visited": ["check-currency", "get-account-status", "reject-account-status-unknown", "rejected"],
-        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "reject-account-invalid-status"],
+        "state": { "availableBalance": 0, "reservedAmount": 0 },
+        "visited": ["validate-request", "get-account-status", "rejected-account-status-unknown"],
+        "notVisited": ["get-balance", "check-funds", "score-fraud-risk", "screen-compliance", "reserve-funds", "accepted", "rejected-account-invalid-status"],
         "calls": { "getAccountStatus": 1, "getBalance": 0, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -117,9 +117,9 @@
       "mocks": { "getBalance": { "availableBalance": 1000 } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "insufficient_funds" },
-        "state": { "status": "rejected", "availableBalance": 1000, "reservedAmount": 0 },
+        "state": { "availableBalance": 1000, "reservedAmount": 0 },
         "visited": ["get-balance", "check-funds"],
-        "notVisited": ["score-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted"],
+        "notVisited": ["score-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -129,7 +129,7 @@
       "input": { "amount": 10000, "currency": "USD", "accountId": "acc-001" },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 0, "reservedAmount": 10000 },
+        "state": { "availableBalance": 0, "reservedAmount": 10000 },
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 },
         "callOrder": ["getAccountStatus", "getBalance", "scoreTransaction", "screenTransaction", "reserveFunds"]
       }
@@ -141,15 +141,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 95 } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "high_fraud_risk"
-        },
-        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
-        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["check-funds", "score-fraud-risk", "assess-fraud-risk", "review-high-fraud-risk"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-compliance-timeout"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -160,15 +154,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 80 } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "high_fraud_risk"
-        },
-        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
-        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["check-funds", "score-fraud-risk", "assess-fraud-risk", "review-high-fraud-risk"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-compliance-timeout"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -179,15 +167,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 100 } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "high_fraud_risk"
-        },
-        "visited": ["check-funds", "score-fraud-risk", "check-fraud-risk", "hold-for-fraud-review", "pending-review"],
-        "notVisited": ["screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-compliance-review"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["check-funds", "score-fraud-risk", "assess-fraud-risk", "review-high-fraud-risk"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-compliance-timeout"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -198,9 +180,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 79 } },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
-        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
-        "notVisited": ["hold-for-fraud-review"],
+        "state": { "availableBalance": 7500, "reservedAmount": 2500 },
+        "visited": ["assess-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
+        "notVisited": ["review-high-fraud-risk"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 }
       }
     },
@@ -211,8 +193,8 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 0 } },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500 },
-        "notVisited": ["hold-for-fraud-review"],
+        "state": { "availableBalance": 7500, "reservedAmount": 2500 },
+        "notVisited": ["review-high-fraud-risk"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 }
       }
     },
@@ -223,8 +205,8 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 90 }, "screenTransaction": { "status": "failed" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
-        "state": { "status": "pending_review", "reservedAmount": 0, "rejectionReason": null },
-        "notVisited": ["screen-compliance", "reject-compliance-failed", "rejected"],
+        "state": { "reservedAmount": 0 },
+        "notVisited": ["screen-compliance", "rejected-compliance-failed"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -235,9 +217,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 50 }, "reserveFunds": { "status": "failed" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "ledger_failure" },
-        "state": { "status": "rejected", "reservedAmount": 0, "reviewReason": null },
-        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "reject-ledger-failure"],
-        "notVisited": ["hold-for-fraud-review", "mark-accepted"],
+        "state": { "reservedAmount": 0 },
+        "visited": ["assess-fraud-risk", "screen-compliance", "reserve-funds", "rejected-ledger-failure"],
+        "notVisited": ["review-high-fraud-risk", "accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 }
       }
     },
@@ -248,8 +230,8 @@
       "mocks": { "getBalance": { "availableBalance": 1000 }, "scoreTransaction": { "status": "ok", "riskScore": 99 } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "insufficient_funds" },
-        "state": { "status": "rejected", "reservedAmount": 0, "reviewReason": null },
-        "notVisited": ["score-fraud-risk", "hold-for-fraud-review", "pending-review"],
+        "state": { "reservedAmount": 0 },
+        "notVisited": ["score-fraud-risk", "review-high-fraud-risk"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 0, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -260,9 +242,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 79.99 } },
       "expect": {
         "outcome": { "result": "accepted", "reason": null },
-        "state": { "status": "accepted", "availableBalance": 7500, "reservedAmount": 2500, "rejectionReason": null, "reviewReason": null },
-        "visited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "mark-accepted"],
-        "notVisited": ["hold-for-fraud-review", "hold-for-invalid-fraud-response", "hold-for-fraud-service-unavailable"],
+        "state": { "availableBalance": 7500, "reservedAmount": 2500 },
+        "visited": ["assess-fraud-risk", "screen-compliance", "reserve-funds", "accepted"],
+        "notVisited": ["review-high-fraud-risk", "review-fraud-service-unavailable"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 }
       }
     },
@@ -273,15 +255,9 @@
       "mocks": { "scoreTransaction": { "status": "ok", "riskScore": 80.5 } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "high_fraud_risk" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "high_fraud_risk"
-        },
-        "visited": ["check-fraud-score-maximum", "check-fraud-risk", "hold-for-fraud-review"],
-        "notVisited": ["screen-compliance", "reserve-funds", "mark-accepted", "hold-for-invalid-fraud-response", "hold-for-fraud-service-unavailable"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["assess-fraud-risk", "review-high-fraud-risk"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-fraud-service-unavailable"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -292,15 +268,9 @@
       "mocks": { "scoreTransaction": { "status": "unavailable" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "fraud_service_unavailable"
-        },
-        "visited": ["check-funds", "score-fraud-risk", "hold-for-fraud-service-unavailable", "pending-review"],
-        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-invalid-fraud-response", "check-fraud-response-ok", "check-fraud-score-is-number"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["check-funds", "score-fraud-risk", "review-fraud-service-unavailable"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-high-fraud-risk", "review-compliance-timeout"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -311,15 +281,9 @@
       "mocks": { "scoreTransaction": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "fraud_service_unavailable"
-        },
-        "visited": ["check-funds", "score-fraud-risk", "hold-for-fraud-service-unavailable", "pending-review"],
-        "notVisited": ["check-fraud-risk", "screen-compliance", "reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review", "hold-for-compliance-review", "hold-for-invalid-fraud-response", "check-fraud-response-ok"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["check-funds", "score-fraud-risk", "review-fraud-service-unavailable"],
+        "notVisited": ["screen-compliance", "reserve-funds", "accepted", "review-high-fraud-risk", "review-compliance-timeout"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -330,13 +294,8 @@
       "mocks": { "scoreTransaction": { "status": "unavailable" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "fraud_service_unavailable" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "reviewReason": "fraud_service_unavailable"
-        },
-        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "notVisited": ["reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 0, "reserveFunds": 0 }
       }
     },
@@ -347,9 +306,9 @@
       "mocks": { "screenTransaction": { "status": "failed" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "compliance_failed" },
-        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
-        "visited": ["score-fraud-risk", "screen-compliance", "check-compliance-passed"],
-        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["score-fraud-risk", "screen-compliance", "route-compliance"],
+        "notVisited": ["reserve-funds", "accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 0 }
       }
     },
@@ -360,15 +319,9 @@
       "mocks": { "screenTransaction": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "compliance_timeout" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "compliance_timeout"
-        },
-        "visited": ["score-fraud-risk", "screen-compliance", "check-compliance-timeout", "hold-for-compliance-review", "pending-review"],
-        "notVisited": ["check-compliance-passed", "reserve-funds", "check-reservation", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["score-fraud-risk", "screen-compliance", "route-compliance", "review-compliance-timeout"],
+        "notVisited": ["reserve-funds", "route-reservation", "accepted", "review-high-fraud-risk"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 0 }
       }
     },
@@ -379,14 +332,8 @@
       "mocks": { "screenTransaction": { "status": "timeout" } },
       "expect": {
         "outcome": { "result": "pending_review", "reason": "compliance_timeout" },
-        "state": {
-          "status": "pending_review",
-          "availableBalance": 10000,
-          "reservedAmount": 0,
-          "rejectionReason": null,
-          "reviewReason": "compliance_timeout"
-        },
-        "notVisited": ["reserve-funds", "calculate-remaining-balance", "mark-accepted", "rejected", "hold-for-fraud-review"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "notVisited": ["reserve-funds", "accepted", "review-high-fraud-risk"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 0 }
       }
     },
@@ -397,9 +344,9 @@
       "mocks": { "reserveFunds": { "status": "failed" } },
       "expect": {
         "outcome": { "result": "rejected", "reason": "ledger_failure" },
-        "state": { "status": "rejected", "availableBalance": 10000, "reservedAmount": 0 },
-        "visited": ["screen-compliance", "reserve-funds", "check-reservation"],
-        "notVisited": ["calculate-remaining-balance", "mark-accepted"],
+        "state": { "availableBalance": 10000, "reservedAmount": 0 },
+        "visited": ["screen-compliance", "reserve-funds", "route-reservation"],
+        "notVisited": ["accepted"],
         "calls": { "getAccountStatus": 1, "getBalance": 1, "scoreTransaction": 1, "screenTransaction": 1, "reserveFunds": 1 }
       }
     },

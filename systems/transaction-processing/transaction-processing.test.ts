@@ -74,90 +74,75 @@ describe(`${SYSTEM} service contracts`, () => {
 
 describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants: %s`, (_name, scenario) => {
   const result = simulate(definition, scenario);
+  const at = (id: string) => result.trace.findIndex((e) => e.nodeId === id);
+  const response = (id: string) => {
+    const entry = result.trace.find((e) => e.nodeId === id);
+    return entry?.nodeType === "service" ? entry.response : undefined;
+  };
 
-  it("keeps the terminal status consistent with the business outcome (BR-7)", () => {
-    if (result.status !== "completed") return;
-    expect(result.finalState?.status).toBe(result.outcome.result);
+  it("records the terminal result only as the outcome: the state holds business data only (BR-7)", () => {
+    expect(Object.keys(definition.initialState as object).sort()).toEqual(["availableBalance", "reservedAmount"]);
   });
 
-  it("only reserves funds when the transaction is accepted (BR-5, BR-8)", () => {
+  it("only reserves funds when the transaction is accepted (BR-5, BR-8, BR-12)", () => {
     const reservations = result.stateChanges.filter((c) => c.key === "reservedAmount");
     if (result.status === "completed" && result.outcome.result === "accepted") {
-      const ledger = result.trace.find((e) => e.nodeId === "reserve-funds");
-      const compliance = result.trace.find((e) => e.nodeId === "screen-compliance");
-      expect(ledger && ledger.nodeType === "service" && ledger.response.status).toBe("reserved");
-      expect(compliance && compliance.nodeType === "service" && compliance.response.status).toBe("passed");
+      expect(response("reserve-funds")?.status).toBe("reserved");
+      expect(response("screen-compliance")?.status).toBe("passed");
       expect(reservations).toHaveLength(1);
-      expect(reservations[0]!.step).toBeGreaterThan(ledger!.step);
+      expect(reservations[0]!.step).toBeGreaterThan(at("reserve-funds") + 1);
+      // BR-6: the balance is reduced by the amount.
+      const balance = response("get-balance")?.availableBalance as number;
+      expect(result.finalState).toMatchObject({ reservedAmount: scenario.input?.amount ?? 2500, availableBalance: balance - ((scenario.input?.amount as number) ?? 2500) });
     } else {
       expect(reservations).toEqual([]);
       if (result.finalState) expect(result.finalState.reservedAmount).toBe(0);
     }
   });
 
-  it("checks the account status after the currency and before the balance; only OPEN continues (BR-17 to BR-20)", () => {
-    const at = (id: string) => result.trace.findIndex((e) => e.nodeId === id);
-    const account = result.trace.find((e) => e.nodeId === "get-account-status");
+  it("checks the account status after validating the request and before the balance; only OPEN continues (BR-17 to BR-20)", () => {
+    const account = response("get-account-status");
     if (at("get-balance") !== -1) {
-      expect(at("get-account-status")).toBeGreaterThan(at("check-currency"));
+      expect(at("get-account-status")).toBeGreaterThan(at("validate-request"));
       expect(at("get-account-status")).toBeLessThan(at("get-balance"));
-      expect(account?.nodeType === "service" && account.response.status).toBe("OPEN");
+      expect(account?.status).toBe("OPEN");
     }
-    if (account?.nodeType !== "service") return;
+    if (!account) return;
     // Whatever the account service returns, the run ends in a business outcome, never a simulation error.
     expect(result.status).toBe("completed");
-    if (result.status !== "completed") return;
-
-    const status = account.response.status;
-    if (status === "OPEN") {
-      expect(at("get-balance")).not.toBe(-1);
-      return;
-    }
-    const reason = typeof status === "string" && ["CLOSED", "IN_CLOSURE", "SEIZED"].includes(status) ? "account_invalid_status" : "account_status_unknown";
+    if (result.status !== "completed" || account.status === "OPEN") return;
+    const reason = ["CLOSED", "IN_CLOSURE", "SEIZED"].includes(account.status as string) ? "account_invalid_status" : "account_status_unknown";
     expect(result.outcome).toMatchObject({ result: "rejected", reason });
-    expect(result.finalState).toMatchObject({ status: "rejected", reservedAmount: 0, rejectionReason: reason, reviewReason: null });
     expect(at("get-balance")).toBe(-1);
   });
 
-  it("scores fraud risk after the funds check and before compliance, and holds high risk for review (BR-9, BR-10, BR-11)", () => {
-    const at = (id: string) => result.trace.findIndex((e) => e.nodeId === id);
-    const fraud = result.trace.find((e) => e.nodeId === "score-fraud-risk");
-    const compliance = at("screen-compliance");
-    if (compliance !== -1) {
+  it("scores fraud risk after the funds check and before compliance, and holds high risk for review (BR-9 to BR-11, BR-13)", () => {
+    const fraud = response("score-fraud-risk");
+    if (at("screen-compliance") !== -1) {
       // Compliance only ever runs after a lower-risk fraud score.
       expect(at("score-fraud-risk")).toBeGreaterThan(at("check-funds"));
-      expect(at("score-fraud-risk")).toBeLessThan(compliance);
-      expect(fraud?.nodeType === "service" && fraud.response.riskScore).toBeLessThan(80);
+      expect(at("score-fraud-risk")).toBeLessThan(at("screen-compliance"));
+      expect(fraud?.riskScore).toBeLessThan(80);
     }
-    // A *valid* (0–100) score of 80 or more is high risk. Out-of-range scores are invalid responses (BR-13, BR-14).
-    const score = fraud?.nodeType === "service" ? fraud.response.riskScore : undefined;
-    if (fraud?.nodeType === "service" && fraud.response.status === "ok" && typeof score === "number" && score >= 80 && score <= 100) {
+    if (fraud?.status === "ok" && (fraud.riskScore as number) >= 80) {
       expect(result.status === "completed" && result.outcome).toMatchObject({ result: "pending_review", reason: "high_fraud_risk" });
-      expect(compliance).toBe(-1);
+      expect(at("screen-compliance")).toBe(-1);
     }
   });
 
-  it("classifies every fraud response into exactly one route, with no funds reserved on review (BR-10 to BR-16)", () => {
-    const fraud = result.trace.find((e) => e.nodeId === "score-fraud-risk");
-    if (fraud?.nodeType !== "service") return;
-    // A fraud service failure is always a business outcome, never a simulation error.
+  it("routes every fraud response to exactly one business outcome, never an error (BR-10, BR-15, BR-16)", () => {
+    const fraud = response("score-fraud-risk");
+    if (!fraud) return;
     expect(result.status).toBe("completed");
     if (result.status !== "completed") return;
-
-    const { status, riskScore } = fraud.response;
-    const validScore = status === "ok" && typeof riskScore === "number" && riskScore >= 0 && riskScore <= 100;
-    let expectedReview: string | null = null;
-    if (status === "unavailable" || status === "timeout") expectedReview = "fraud_service_unavailable";
-    else if (!validScore) expectedReview = "invalid_fraud_response";
-    else if ((riskScore as number) >= 80) expectedReview = "high_fraud_risk";
-
+    const expectedReview =
+      fraud.status === "unavailable" || fraud.status === "timeout" ? "fraud_service_unavailable" : (fraud.riskScore as number) >= 80 ? "high_fraud_risk" : null;
     if (expectedReview) {
       expect(result.outcome).toMatchObject({ result: "pending_review", reason: expectedReview });
-      expect(result.finalState).toMatchObject({ status: "pending_review", reservedAmount: 0, reviewReason: expectedReview });
-      expect(result.trace.some((e) => e.nodeId === "screen-compliance")).toBe(false);
+      expect(result.finalState?.reservedAmount).toBe(0);
+      expect(at("screen-compliance")).toBe(-1);
     } else {
-      expect(result.trace.some((e) => e.nodeId === "screen-compliance")).toBe(true);
-      expect(result.finalState?.reviewReason === null || result.outcome.reason === "compliance_timeout").toBe(true);
+      expect(at("screen-compliance")).not.toBe(-1);
     }
   });
 });

@@ -1,74 +1,57 @@
 {
   "subprocesses": [
     {
-      "id": "validate-request",
-      "label": "Validate request",
-      "description": "The amount must be positive and the currency supported.",
-      "nodes": ["check-amount", "check-currency", "reject-invalid-amount", "reject-unsupported-currency"],
-      "exits": [{ "to": "rejected", "label": "Invalid request" }]
-    },
-    {
       "id": "verify-account",
       "label": "Verify account",
-      "description": "The account must be open. Closed, in-closure, seized or unknown accounts are rejected.",
-      "nodes": [
-        "get-account-status",
-        "check-account-status-is-string",
-        "check-account-open",
-        "check-account-status-known",
-        "reject-account-invalid-status",
-        "reject-account-status-unknown"
-      ],
-      "exits": [{ "to": "rejected", "label": "Account not open" }]
+      "description": "The account must be open. Closed, closing or seized accounts, and an account service that can't answer, reject the transaction.",
+      "nodes": ["get-account-status", "route-account-status"],
+      "exits": [
+        { "to": "get-balance", "label": "Account open" },
+        { "to": "rejected-account-invalid-status", "label": "Account not open" },
+        { "to": "rejected-account-status-unknown", "label": "Status unknown" }
+      ]
     },
     {
       "id": "confirm-funds",
       "label": "Confirm available funds",
       "description": "The available balance must cover the amount.",
-      "nodes": ["get-balance", "record-balance", "check-funds", "reject-insufficient-funds"],
-      "exits": [{ "to": "rejected", "label": "Insufficient funds" }]
+      "nodes": ["get-balance", "record-balance", "check-funds"],
+      "exits": [
+        { "to": "score-fraud-risk", "label": "Funds available" },
+        { "to": "rejected-insufficient-funds", "label": "Insufficient funds" }
+      ]
     },
     {
-      "id": "assess-fraud-risk",
+      "id": "fraud-assessment",
       "label": "Assess fraud risk",
-      "description": "High risk, an unavailable fraud service or an invalid score holds the transaction for manual review.",
-      "nodes": [
-        "score-fraud-risk",
-        "check-fraud-status-is-string",
-        "check-fraud-service-available",
-        "check-fraud-response-ok",
-        "check-fraud-score-is-number",
-        "check-fraud-score-minimum",
-        "check-fraud-score-maximum",
-        "check-fraud-risk",
-        "hold-for-invalid-fraud-response",
-        "hold-for-fraud-service-unavailable",
-        "hold-for-fraud-review"
-      ],
-      "exits": [{ "to": "pending-review", "label": "Needs fraud review" }]
+      "description": "High risk, or a fraud service that can't answer, holds the transaction for manual review.",
+      "nodes": ["score-fraud-risk", "assess-fraud-risk"],
+      "exits": [
+        { "to": "screen-compliance", "label": "Acceptable risk" },
+        { "to": "review-high-fraud-risk", "label": "High risk" },
+        { "to": "review-fraud-service-unavailable", "label": "Scoring unavailable" }
+      ]
     },
     {
       "id": "compliance-screening",
       "label": "Screen for compliance",
       "description": "A failed screen rejects the transaction; a timeout holds it for manual review.",
-      "nodes": [
-        "screen-compliance",
-        "check-compliance-timeout",
-        "check-compliance-passed",
-        "hold-for-compliance-review",
-        "reject-compliance-failed"
-      ],
+      "nodes": ["screen-compliance", "route-compliance"],
       "exits": [
-        { "to": "rejected", "label": "Compliance failed" },
-        { "to": "pending-review", "label": "Screening timed out" }
+        { "to": "reserve-funds", "label": "Passed" },
+        { "to": "rejected-compliance-failed", "label": "Compliance failed" },
+        { "to": "review-compliance-timeout", "label": "Screening timed out" }
       ]
     },
     {
       "id": "secure-funds",
       "label": "Reserve funds",
-      "description": "Reserve the amount on the ledger and record the remaining balance.",
-      "nodes": ["reserve-funds", "check-reservation", "calculate-remaining-balance", "mark-accepted", "reject-ledger-failure"],
-      "exits": [{ "to": "rejected", "label": "Ledger failure" }]
+      "description": "Reserve the amount on the ledger.",
+      "nodes": ["reserve-funds", "route-reservation"],
+      "exits": [
+        { "to": "accepted", "label": "Funds reserved" },
+        { "to": "rejected-ledger-failure", "label": "Ledger failure" }
+      ]
     }
   ]
 }
