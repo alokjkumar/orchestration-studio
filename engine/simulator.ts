@@ -11,6 +11,7 @@ import {
   decisionForm,
   matchDomain,
   checkMock,
+  checkResponse,
   findResponseField,
   joinPath,
   DEFAULT_MAX_STEPS,
@@ -525,11 +526,17 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
   }
   for (const issue of checkScenarioMocks(system, cp.run.mocks)) add(`run.${issue.path}`, issue.message);
 
-  // Invocation counters and latest responses must match the service calls in the trace.
+  // Invocation counters and latest responses must match the service calls in the trace,
+  // and every recorded response must satisfy its contract: a checkpoint must not be a way
+  // to feed the workflow a response that no scenario could have mocked.
   const calls = new Map<string, Extract<TraceEntry, { nodeType: "service" }>[]>();
-  for (const entry of trace) {
-    if (entry.nodeType === "service") calls.set(entry.operation.id, [...(calls.get(entry.operation.id) ?? []), entry]);
-  }
+  trace.forEach((entry, i) => {
+    if (entry.nodeType !== "service") return;
+    calls.set(entry.operation.id, [...(calls.get(entry.operation.id) ?? []), entry]);
+    const operation = system.operations.find((o) => o.id === entry.operation.id);
+    if (!operation) return; // reported by the node checks
+    for (const issue of checkResponse(operation, entry.response)) add(`trace[${i}].response${issue.path ? `.${issue.path}` : ""}`, issue.message);
+  });
   for (const op of new Set([...calls.keys(), ...Object.keys(cp.invocations)])) {
     const made = calls.get(op) ?? [];
     if ((cp.invocations[op] ?? 0) !== made.length) add(`invocations.${op}`, `the trace records ${made.length} calls, not ${cp.invocations[op] ?? 0}`);

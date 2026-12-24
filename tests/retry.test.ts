@@ -250,6 +250,14 @@ describe("retry", () => {
       expect(error?.issues?.some((i) => i.path.endsWith(field)), JSON.stringify(error?.issues)).toBe(true);
     });
 
+    it("rejects a recorded response that breaks the operation's contract", () => {
+      const error = tamper((cp) => {
+        firstCall(cp).response = { status: "degraded" };
+      });
+      expect(error?.code).toBe("INVALID_CHECKPOINT");
+      expect(error?.issues?.some((i) => /trace\[\d+\]\.response\.status/.test(i.path) && i.message.includes('"degraded"')), JSON.stringify(error?.issues)).toBe(true);
+    });
+
     it("rejects a retry transition on a node without a retry policy", () => {
       const error = tamper((cp) => {
         const trigger = cp.trace[0];
