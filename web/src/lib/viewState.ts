@@ -4,6 +4,7 @@
  * selected scenario. Each mode remembers its own preferences: Presenter starts with
  * subprocesses collapsed and details hidden; Workspace starts as milestone 1 left it.
  */
+import type { EdgeStyle } from "./edgeRouting";
 import type { Direction } from "./layout";
 
 export type Mode = "workspace" | "presenter";
@@ -19,6 +20,8 @@ export interface CollapseState {
 export interface ViewPrefs {
   layout: LayoutKind;
   direction: Direction;
+  /** How arrows are drawn: curved, or horizontal and vertical runs. */
+  edgeStyle: EdgeStyle;
   pathOnly: boolean;
   collapse: CollapseState;
   /** Step counts and technical detail on nodes. */
@@ -33,8 +36,8 @@ export interface ViewState {
 }
 
 export const DEFAULT_PREFS: Record<Mode, ViewPrefs> = {
-  workspace: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "expanded", overrides: [] }, details: true, mergeOutcomes: false },
-  presenter: { layout: "flow", direction: "TB", pathOnly: false, collapse: { default: "collapsed", overrides: [] }, details: false, mergeOutcomes: true },
+  workspace: { layout: "flow", direction: "TB", edgeStyle: "curved", pathOnly: false, collapse: { default: "expanded", overrides: [] }, details: true, mergeOutcomes: false },
+  presenter: { layout: "flow", direction: "TB", edgeStyle: "curved", pathOnly: false, collapse: { default: "collapsed", overrides: [] }, details: false, mergeOutcomes: true },
 };
 
 export function initialViewState(mode: Mode = "workspace"): ViewState {
@@ -45,6 +48,7 @@ export type ViewAction =
   | { type: "setMode"; mode: Mode }
   | { type: "setLayout"; layout: LayoutKind }
   | { type: "setDirection"; direction: Direction }
+  | { type: "setEdgeStyle"; edgeStyle: EdgeStyle }
   | { type: "setPathOnly"; pathOnly: boolean }
   | { type: "setDetails"; details: boolean }
   | { type: "setMergeOutcomes"; mergeOutcomes: boolean }
@@ -64,6 +68,8 @@ export function viewReducer(state: ViewState, action: ViewAction): ViewState {
       return update({ layout: action.layout });
     case "setDirection":
       return update({ direction: action.direction });
+    case "setEdgeStyle":
+      return update({ edgeStyle: action.edgeStyle });
     case "setPathOnly":
       return update({ pathOnly: action.pathOnly });
     case "setDetails":

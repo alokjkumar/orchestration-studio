@@ -3,6 +3,7 @@ import "@xyflow/react/dist/style.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { TooltipLayer } from "./components/TooltipLayer";
 import "./lib/sources";
 import "./styles.css";
 import { browserStorage } from "./browserStorage";
@@ -15,6 +16,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ReactFlowProvider>
       <App />
+      <TooltipLayer />
     </ReactFlowProvider>
   </StrictMode>,
 );

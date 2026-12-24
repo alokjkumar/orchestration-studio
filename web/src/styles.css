@@ -129,8 +129,11 @@ code,
 /* ---------------------------------------------------------------- layout */
 
 .app {
+  /* Side-panel widths: the defaults, unless the panels were resized (--left-w, --right-w). */
+  --left-default: 330px;
+  --right-default: 400px;
   display: grid;
-  grid-template-columns: 330px minmax(0, 1fr) 400px;
+  grid-template-columns: var(--left-w, var(--left-default)) minmax(0, 1fr) var(--right-w, var(--right-default));
   grid-template-rows: auto auto auto minmax(0, 1fr);
   grid-template-areas:
     "top top top"
@@ -142,10 +145,10 @@ code,
 }
 
 .app--left-closed {
-  grid-template-columns: 0 minmax(0, 1fr) 400px;
+  grid-template-columns: 0 minmax(0, 1fr) var(--right-w, var(--right-default));
 }
 .app--right-closed {
-  grid-template-columns: 330px minmax(0, 1fr) 0;
+  grid-template-columns: var(--left-w, var(--left-default)) minmax(0, 1fr) 0;
 }
 .app--left-closed.app--right-closed {
   grid-template-columns: 0 minmax(0, 1fr) 0;
@@ -157,15 +160,52 @@ code,
 
 @media (max-width: 1279px) {
   .app {
-    grid-template-columns: 290px minmax(0, 1fr) 340px;
+    --left-default: 290px;
+    --right-default: 340px;
   }
+}
+
+/* Side-panel resize handles: they straddle the panel's inner border. */
+.resizer {
+  grid-row: 4;
+  z-index: 6;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+}
+.resizer--left {
+  grid-column: 1;
+  justify-self: end;
+  margin-right: -5px;
+}
+.resizer--right {
+  grid-column: 3;
+  justify-self: start;
+  margin-left: -5px;
+}
+.resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 2px;
+  transition: background 0.12s;
+}
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer.is-dragging::after {
+  background: var(--accent);
+}
+.resizer:focus-visible {
+  outline: none;
 }
 
 .topbar {
   grid-area: top;
   display: flex;
+  flex-wrap: wrap; /* a last resort: a second row rather than clipped controls */
   align-items: center;
-  gap: 18px;
+  gap: 8px 18px;
   padding: 10px 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -176,8 +216,12 @@ code,
   font-size: 15px;
   letter-spacing: -0.01em;
   margin-right: 6px;
+  white-space: nowrap;
 }
 
+.topbar > * {
+  flex-shrink: 0;
+}
 .picker {
   display: flex;
   align-items: center;
@@ -186,7 +230,9 @@ code,
   font-size: 13px;
 }
 .picker select {
-  min-width: 220px;
+  /* Scales with the window; long names truncate rather than crowd the top bar. */
+  width: clamp(160px, 15vw, 320px);
+  text-overflow: ellipsis;
   font-weight: 600;
   color: var(--text);
 }
@@ -200,6 +246,24 @@ code,
 .status {
   margin-left: auto;
   font-size: 13px;
+  white-space: nowrap;
+}
+/* Narrower windows: secondary top-bar detail moves into tooltips (brand and status). */
+@media (max-width: 1699px) {
+  .brand__workspace {
+    display: none;
+  }
+}
+@media (max-width: 1439px) {
+  .status__counts {
+    display: none;
+  }
+  .topbar {
+    column-gap: 14px;
+  }
+  .picker select {
+    width: 160px;
+  }
 }
 .status__ok {
   color: var(--ok);
@@ -326,6 +390,18 @@ textarea {
   background: var(--surface);
   min-width: 0;
 }
+/* Our own chevron, inset from the right edge (the native arrow sits tight against it). */
+select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+select:disabled {
+  opacity: 0.6;
+}
 input[aria-invalid="true"] {
   border-color: var(--danger);
   background: var(--danger-soft);
@@ -358,10 +434,19 @@ textarea {
 .icon-button {
   border: 1px solid var(--border);
   background: var(--surface);
+  color: var(--text-2);
   border-radius: 6px;
   width: 30px;
   height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   cursor: pointer;
+}
+.icon-button:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .link {
@@ -398,6 +483,21 @@ textarea {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+}
+/* Icon-only options: square-ish hit areas, icon centred. */
+.segmented--icons button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 9px;
+}
+.button--icon {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 .segmented button:disabled {
   opacity: 0.45;
@@ -678,11 +778,22 @@ textarea {
 
 .toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 8px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+}
+.toolbar__controls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.toolbar > .icon-button {
+  flex-shrink: 0;
 }
 .toolbar__spacer {
   flex: 1;
@@ -712,6 +823,41 @@ textarea {
   --xy-controls-button-border-color: var(--border);
   --xy-edge-label-background-color: var(--surface);
   --xy-edge-label-color: var(--text-2);
+}
+/* Zoom controls use Lucide (outline) icons: undo React Flow's filled, 12px icon style. */
+.react-flow__controls-button svg {
+  fill: none;
+  max-width: 14px;
+  max-height: 14px;
+}
+
+/* Minimap toggle: on the map's top-right corner, or alone when the map is minimised. */
+.react-flow__panel.minimap-toggle-panel {
+  z-index: 6;
+}
+.minimap-toggle {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin: 4px 4px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.minimap-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.minimap-toggle--closed {
+  margin: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 .graph--stale .react-flow__viewport {
   opacity: 0.4;
@@ -923,7 +1069,8 @@ textarea {
   color: var(--branch-false);
   border-color: var(--branch-false-border);
 }
-.wf-edge-label--executed {
+/* Two classes, so the executed look wins over the kind (true/false/exit) wherever it is declared. */
+.wf-edge-label.wf-edge-label--executed {
   background: var(--path);
   border-color: var(--path);
   color: var(--on-accent);
@@ -1190,10 +1337,6 @@ textarea {
 }
 .segmented--mode button {
   font-weight: 600;
-}
-.segmented--theme button {
-  padding: 4px 8px;
-  font-size: 12px;
 }
 .button.is-active {
   background: var(--accent-soft);
@@ -1575,10 +1718,6 @@ textarea {
 .wf-lane {
   position: relative;
 }
-.toolbar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
 .wf-node__row {
   position: relative;
   display: flex;
@@ -1912,4 +2051,33 @@ div.wf-node__merged {
   background: var(--danger-soft);
   border-bottom-color: var(--danger-border);
   color: var(--danger-text);
+}
+
+/* Tooltips for icon controls (TooltipLayer): rendered at the top level, above everything. */
+.tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 280px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: light-dark(#1c2330, #e4e8ef);
+  color: light-dark(#ffffff, #1c2330);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow) 25%, transparent);
+  pointer-events: none;
+  white-space: normal;
+  animation: tooltip-in 0.1s ease-out;
+}
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    animation: none;
+  }
 }

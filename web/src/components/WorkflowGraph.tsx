@@ -1,12 +1,14 @@
 import {
   Background,
   BaseEdge,
+  ControlButton,
   Controls,
   EdgeLabelRenderer,
   getSmoothStepPath,
   Handle,
   MarkerType,
   MiniMap,
+  Panel,
   Position,
   ReactFlow,
   useReactFlow,
@@ -15,6 +17,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
+import { Minus, Plus, Scan } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   callExecuted,
@@ -32,6 +35,7 @@ import {
 } from "../lib/collapse";
 import { serviceNodesRunCount, type ExecutionOverlay, type Resumption } from "../lib/execution";
 import type { ComponentInfo, WorkflowGraph as BaseGraph } from "../lib/graph";
+import { orthogonalRoute, roundedPath, type EdgeStyle } from "../lib/edgeRouting";
 import { layoutGraph, placeFrames, type Density, type Direction, type PlacedFrame, type Point, type PositionedNode } from "../lib/layout";
 import { layoutSwimlanes, type CallStub, type Lane, type Side } from "../lib/swimlanes";
 import type { LayoutKind } from "../lib/viewState";
@@ -69,6 +73,8 @@ type StubData = { stub: CallStub; executed: boolean; dimmed: boolean; steps: num
 type RoutedEdgeData = {
   /** Dagre's routed points (flow layout), or anchors for a smooth-step route (swimlanes). */
   points: Point[];
+  /** Draw `points` as horizontal and vertical runs (already routed) rather than a curve. */
+  rectangular: boolean;
   anchors: { source: Point; target: Point; sourceSide: Side; targetSide: Side; } | null;
   labelPosition: Point | null;
   label: string | null;
@@ -94,6 +100,7 @@ interface Props {
   /** Execution overlay over ORIGINAL node and edge ids. */
   overlay: ExecutionOverlay | null;
   direction: Direction;
+  edgeStyle: EdgeStyle;
   layout: LayoutKind;
   pathOnly: boolean;
   presenter: boolean;
@@ -104,11 +111,14 @@ interface Props {
   /** Changes whenever the graph should be re-fitted (system, mode, expand/collapse all). */
   fitKey: string;
   stale: boolean;
+  /** Whether the minimap (Workspace only) is open; it can be minimised to a button. */
+  minimap: boolean;
+  onToggleMinimap: () => void;
 }
 
 export function WorkflowGraph(props: Props) {
-  const { graph, baseGraph, overlay, direction, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale } = props;
-  const { setViewport, getViewport } = useReactFlow();
+  const { graph, baseGraph, overlay, direction, edgeStyle, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
+  const { setViewport, getViewport, zoomIn, zoomOut, fitView } = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const density: Density = presenter && !details ? "compact" : "full";
 
@@ -227,14 +237,18 @@ export function WorkflowGraph(props: Props) {
   }, [laidOut, lifted, overlay, active, baseGraph, selectedNodeId, direction, density, details]);
 
   const edges = useMemo<RoutedFlowEdge[]>(() => {
-    const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points, anchors, labelPosition }) => {
+    const boxes = new Map(laidOut.nodes.map((n) => [n.id, n]));
+    const rectangular = edgeStyle === "rectangular";
+    const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points: waypoints, anchors, labelPosition }) => {
+      const points = rectangular && !anchors ? orthogonalRoute(waypoints, direction, boxes.get(edge.source), boxes.get(edge.target)) : waypoints;
       const executed = active && lifted!.executedEdges.has(edge.id);
-      // Presenter says yes/no for a binary branch; into a merged outcome, the reason follows.
+      // Presenter says yes/no for a binary branch. Into a merged outcome, the label is kept
+      // short (the terminal lists the reasons); the reason is on hover.
       const yesNo = edge.labelKind === "branch" && presenter && (edge.via === "onTrue" || edge.via === "onFalse") ? (edge.via === "onTrue" ? "yes" : "no") : null;
       const reasons = edge.reasons?.join(" / ");
-      const label = yesNo ? (reasons ? `${yesNo} · ${reasons}` : yesNo) : edge.label;
+      const label = yesNo ?? edge.label;
       const labelClass = edge.labelKind === "exit" ? "exit" : edge.via === "onTrue" ? "true" : edge.via === "onFalse" ? "false" : "plain";
-      const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : null;
+      const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : reasons && label !== reasons ? `Reason: ${reasons}` : null;
       return {
         id: edge.id,
         type: "routed",
@@ -242,7 +256,7 @@ export function WorkflowGraph(props: Props) {
         target: edge.target,
         selectable: false,
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: executed ? "var(--path)" : "var(--edge)" },
-        data: { points, anchors, labelPosition, label, labelClass, title, executed, dimmed: active && !executed, call: false },
+        data: { points, rectangular: rectangular && !anchors, anchors, labelPosition, label, labelClass, title, executed, dimmed: active && !executed, call: false },
       };
     });
     for (const call of laidOut.callEdges) {
@@ -254,11 +268,11 @@ export function WorkflowGraph(props: Props) {
         target: call.target,
         selectable: false,
         markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: executed ? "var(--path)" : "var(--edge)" },
-        data: { points: [], anchors: { source: call.from, target: call.to, sourceSide: call.sourceSide, targetSide: call.targetSide }, labelPosition: null, label: null, labelClass: "plain", title: null, executed, dimmed: active && !executed, call: true },
+        data: { points: [], rectangular: false, anchors: { source: call.from, target: call.to, sourceSide: call.sourceSide, targetSide: call.targetSide }, labelPosition: null, label: null, labelClass: "plain", title: null, executed, dimmed: active && !executed, call: true },
       });
     }
     return out;
-  }, [laidOut, lifted, overlay, active, presenter, baseGraph]);
+  }, [laidOut, lifted, overlay, active, presenter, baseGraph, edgeStyle, direction]);
 
   // Initial view: the whole diagram when it fits at a legible zoom, otherwise start at
   // the trigger at a legible zoom (fitting the cross-axis when it already fits).
@@ -307,14 +321,39 @@ export function WorkflowGraph(props: Props) {
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={24} size={1} color="var(--grid)" />
-        <Controls showInteractive={false} position="bottom-right" />
-        {!presenter && (
+        {/* Our own buttons, so they share the toolbar's icons and tooltips. */}
+        <Controls showInteractive={false} showZoom={false} showFitView={false} position="bottom-right">
+          <ControlButton onClick={() => void zoomIn({ duration: 200 })} aria-label="Zoom in" data-tooltip="Zoom in">
+            <Plus size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+          <ControlButton onClick={() => void zoomOut({ duration: 200 })} aria-label="Zoom out" data-tooltip="Zoom out">
+            <Minus size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+          <ControlButton onClick={() => void fitView({ padding: "32px", duration: 300 })} aria-label="Fit view" data-tooltip="Fit the whole diagram in view">
+            <Scan size={14} strokeWidth={2.25} aria-hidden />
+          </ControlButton>
+        </Controls>
+        {!presenter && minimap && (
           <MiniMap
             pannable
             zoomable
             position="top-right"
             nodeColor={(n) => (n.type === "workflow" ? minimapColor((n.data as WorkflowNodeData).status) : "transparent")}
           />
+        )}
+        {/* After the minimap, so it sits on top of the map's corner. */}
+        {!presenter && (
+          <Panel position="top-right" className="minimap-toggle-panel">
+            <button
+              className={`minimap-toggle ${minimap ? "" : "minimap-toggle--closed"}`}
+              onClick={onToggleMinimap}
+              aria-expanded={minimap}
+              aria-label={minimap ? "Minimise map" : "Show map"}
+              data-tooltip={minimap ? "Minimise map" : "Show map"}
+            >
+              {minimap ? "−" : "Map"}
+            </button>
+          </Panel>
         )}
       </ReactFlow>
     </div>
@@ -600,7 +639,7 @@ function RoutedEdge({ id, data, markerEnd }: EdgeProps<RoutedFlowEdge>) {
     });
     path = d;
     labelPosition = { x: lx, y: ly };
-  } else path = basisPath(data.points);
+  } else path = data.rectangular ? roundedPath(data.points) : basisPath(data.points);
   const className = `wf-edge ${data.executed ? "wf-edge--executed" : ""} ${data.dimmed ? "wf-edge--dimmed" : ""} ${data.call ? "wf-edge--call" : ""}`;
   return (
     <>
