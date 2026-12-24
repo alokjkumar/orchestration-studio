@@ -4,9 +4,9 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-Orchestration Studio lets Platform PMs describe system changes in natural language. Claude turns those descriptions into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. The engine is complete (Phase 1). **Phase 3 milestone 1** added a browser **workflow interface** (`web/`) that draws each system as a diagram and runs the engine live in the browser. **Milestone 2** added Workspace/Presenter modes, collapsible business-level **subprocesses** (optional `presentation.json`) and **component swimlanes**. **v1.0** makes it an installable package (`orchestration-studio`) with a CLI (`cli/`) that opens **user-owned workspaces** outside this repo.
+Orchestration Studio is an AI-native environment for designing, simulating and communicating system behaviour. Product managers describe system changes in natural language, and an AI assistant turns them into edits to **declarative JSON system definitions**, which a **generic simulation engine** executes. A browser **workflow interface** (`web/`) draws each system as a diagram and runs the engine live, with Workspace/Presenter modes, collapsible business-level **subprocesses** (optional `presentation.json`) and **component swimlanes**. It ships as an installable package (`orchestration-studio`) with a CLI (`cli/`) that opens **user-owned workspaces** outside this repo. `CONTRIBUTING.md` covers setup, branches and releases for human contributors.
 
-This repository is the **framework**. This file holds the framework-development rules. How to model systems is in `docs/modelling-guide.md` (imported below), and the format reference is in `docs/reference.md`. Both are shipped with the package, and an installed workspace's own `CLAUDE.md` imports them.
+This repository is the **framework**. This file holds the framework-development rules. How to model systems is in `docs/modelling-guide.md` (imported below), and the format reference is in `docs/reference.md`. Both are shipped with the package, and an installed workspace's `AGENTS.md` imports them (its `CLAUDE.md` imports `AGENTS.md`). The user-facing `docs/user-guide.md` ships too.
 
 ## Commands
 
@@ -31,7 +31,7 @@ system.json ──validateSystem()──► SystemDefinition ──simulate(def,
 scenarios.json ──validateScenarioFile()──► scenarios ─────────┘             └─► checkExpectations()
 ```
 
-- `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `FUNCTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation (service contracts, match exhaustiveness, retry policies, computations), the format-1 migration hints, and the warnings (unreachable nodes and branches, retries on every status).
+- `engine/schema.ts` holds the Zod schemas and the **supported vocabulary**: `NODE_TYPES`, `OPERATORS`, `FUNCTIONS`, `INPUT_TYPES`, `REFERENCE_SCOPES` and `ERROR_CODES`. It also runs the semantic validation (service contracts, match exhaustiveness, retry policies, computations) and the warnings (unreachable nodes and branches, retries on every status).
 - `engine/types.ts` holds inferred definition types, plus the trace and result types. The trace is the contract for the future UI.
 - `engine/simulator.ts` holds `simulate()` and `resume()` (both pure, deterministic), `checkExpectations()` and `isNodeVisit()`. Per-run context (state, latest responses and event payloads, per-operation invocation counters) is created inside each `simulate()` call, so nothing carries over between runs. A suspended run's context travels only in its plain-JSON checkpoint, which `resume()` checks for staleness and consistency before continuing.
 - `systems/<name>/` holds one directory per example system: `system.json`, `scenarios.json`, `requirements.md` and, optionally, `presentation.json` (business-level subprocess groupings, display only) and `<name>.test.ts` (that system's business invariants). The directory is self-contained and can be copied or renamed as a unit.
@@ -45,7 +45,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - `commands/` holds `init`, `open`, `validate`, `test` and `simulate`/`list`. `validate` and `test` reuse `web/src/lib/discovery.ts`, so the CLI reports exactly what the interface shows.
 - `scripts/simulate.ts` is the repo's `npm run simulate` wrapper around `cli/commands/simulate.ts`. `scripts/build-package.ts` assembles `dist/templates` and `dist/docs`, and fails if `systems/customer-onboarding` differs from the approved digests in `templates/workshop-baseline.json` (`scripts/baseline.ts`; no git or local `main` needed). Re-record them with `npm run baseline:record` only when a baseline change is explicitly approved. `scripts/audit-package.ts` and `scripts/acceptance.sh` verify the packed tarball.
 - `templates/` holds workspace scaffolding (`workspace/`) and the starter system (`starter/`, tested in place by its `starter.test.ts`). The example templates are **not** duplicated: they are copied from `systems/` at build time.
-- `docs/` holds the shipped `modelling-guide.md`, `reference.md` and `migration-v2.md` (format 1 → 2). Keep them in step with the engine. A change to the vocabulary or format needs a docs change in the same branch.
+- `docs/` holds the shipped `user-guide.md`, `modelling-guide.md` and `reference.md`. Keep them in step with the engine and the interface. A change to the vocabulary or format needs a docs change and a `CHANGELOG.md` entry in the same branch. User-facing docs stay general-purpose: no workshop-specific instructions.
 - `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `resume`, `checkExpectations`, `isNodeVisit` and `nodeTransitions` from the engine and only maps their output to the screen.
   - `web/src/lib/` holds pure, unit-tested modules:
     - `discovery` turns raw files into system entries;
@@ -153,13 +153,13 @@ The full convention, with examples, is in `CONTRIBUTING.md`. Cut every branch fr
 
 | Prefix | For |
 |---|---|
-| `feature/` | Changes to the harness: `engine/`, `web/`, `scripts/`, framework tests, tooling, configuration |
+| `feature/` | Changes to the framework: `engine/`, `web/`, `scripts/`, framework tests, tooling, configuration |
 | `system/` | New or modified system prototypes under `systems/<name>/` (e.g. `system/customer-onboarding-email-verification`) |
 | `fix/` | Bug fixes |
 | `experiment/` | Technical experiments. Never merged into `main` as they are |
 | `docs/` | Documentation only |
 
-- Pick the prefix from the change's main purpose. Keep harness and system changes on separate branches: a system change that needs a harness change waits for a `feature/` branch.
+- Pick the prefix from the change's main purpose. Keep framework and system changes on separate branches: a system change that needs a framework change waits for a `feature/` branch.
 - Commit, merge or tag only when asked. Merge with `--no-ff` ("Merge <branch>: <summary>"). Never push to a remote unless asked.
 - **The workshop baseline is protected.** `systems/customer-onboarding` on `main` is the starting point for workshop participants. Do workshop extensions (email verification, retries, async continuation) on `system/customer-onboarding-<topic>` branches, and do not merge them, or change the baseline on `main`, without explicit approval.
 
@@ -168,4 +168,4 @@ The full convention, with examples, is in `CONTRIBUTING.md`. Cut every branch fr
 - TypeScript is strict ESM with no build step. See "Testing" for how tests are organised.
 - Error messages name the location (`nodes[3] (check-funds).condition.op`) and the offending value.
 - Prefer clarity over cleverness. This codebase is read by PMs as well as engineers.
-- Saved implementation plans live in `.claude/plans/`.
+- Implementation plans and design history are kept outside this repository, not committed.
