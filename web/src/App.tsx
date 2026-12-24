@@ -11,6 +11,7 @@ import { NodeInspector, OutcomeCard, StateView, SubprocessInspector, TraceList, 
 import { Legend, WorkflowGraph } from "./components/WorkflowGraph";
 import { presentGraph } from "./lib/collapse";
 import { mergeOutcomes } from "./lib/outcomes";
+import { resolveSelection } from "./lib/selection";
 import { discoverSystems, type Problem } from "./lib/discovery";
 import { mapExecution } from "./lib/execution";
 import { buildGraph } from "./lib/graph";
@@ -113,12 +114,14 @@ export function App() {
     setNotices(items.map((n) => ({ ...n, at })));
   };
 
-  // A selected system that disappeared from disk: fall back and say so.
-  if (selectedDir && entries.length > 0 && !entries.some((e) => e.dir === selectedDir)) {
-    setSelectedDir(entries[0]!.dir);
-    announce([{ kind: "discarded", message: `System "${selectedDir}" is no longer in systems/; showing "${entries[0]!.name}".` }]);
+  // The system on screen stays selected while others are added, changed or removed. It changes
+  // by itself only when it disappears from disk: fall back and say so (lib/selection.ts).
+  const selection = resolveSelection(selectedDir, entries);
+  if (selection.dir !== selectedDir) {
+    setSelectedDir(selection.dir);
+    if (selection.notice) announce([selection.notice]);
   }
-  const entry = entries.find((e) => e.dir === selectedDir) ?? entries[0];
+  const entry = entries.find((e) => e.dir === selection.dir);
 
   // Bring the session up to date with the files on disk. This runs during render, so a
   // changed definition is never shown with a stale configuration or result. The first

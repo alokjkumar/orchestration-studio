@@ -122,6 +122,7 @@ The results panel has three tabs:
 
 Edits to `system.json`, `scenarios.json` and `presentation.json` appear without a reload. That includes new and deleted systems.
 - Your temporary edits are kept while they still fit the new definition. Anything that no longer fits is dropped and announced in a banner.
+- The system on screen stays selected, with its scenario and your edits, while other systems are added, changed or removed. If the system on screen is removed, the first remaining system is shown, and a banner says so.
 - A briefly invalid file shows the last valid diagram, dimmed, with its errors.
 - If the connection to the local server drops, a banner marks everything as possibly out of date until it reconnects.
 
