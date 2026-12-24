@@ -21,5 +21,13 @@ export default defineConfig({
     // workspace's systems are only reachable through the workspace API.
     fs: { allow: [path("."), path("../engine"), path("../node_modules")] },
   },
-  build: { target: "es2022", outDir: path("../dist/web"), emptyOutDir: true, sourcemap: false },
+  build: {
+    target: "es2022",
+    outDir: path("../dist/web"),
+    emptyOutDir: true,
+    sourcemap: false,
+    // The bundle includes third-party packages (React, React Flow, dagre, Lucide, html-to-image…).
+    // Their licences are written next to it, generated from the bundle's own module graph.
+    license: { fileName: "THIRD-PARTY-LICENSES.md" },
+  },
 });

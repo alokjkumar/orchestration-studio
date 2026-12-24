@@ -8,16 +8,22 @@
  *   example systems), and none at all inside the built interface or the CLI;
  * - the example templates are byte-identical to systems/, and the workshop baseline
  *   (customer-onboarding) matches the approved digests in templates/workshop-baseline.json;
- * - the docs are stamped with the package version, and every relative link in the README and
- *   the shipped docs resolves inside the package (docs/<x>.md is shipped as dist/docs/<x>.md).
+ * - the docs are stamped with the package version; the shipped docs' relative links resolve
+ *   inside the package; the README (also shown on npmjs.com) links to the repository at this
+ *   version's tag (…/blob/v<version>/<file>), and every linked file exists in this checkout;
+ * - the interface's third-party notices (dist/web/THIRD-PARTY-LICENSES.md) name exactly the
+ *   bundled packages computed by scripts/third-party.ts, at their locked versions, each with its
+ *   licence text, and the Node bundles import nothing but zod and Node built-ins;
+ * - the package metadata (repository, homepage, bugs, engines, licence) is present and consistent.
  *
  *   tsx scripts/audit-package.ts <path/to/orchestration-studio-x.y.z.tgz>
  */
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { BASELINE_SYSTEM, baselineDifferences } from "./baseline";
+import { readTarball } from "./tarball";
+import { bundledPackages, NOTICES_FILE, parseNotices } from "./third-party";
 
 const ROOT = join(import.meta.dirname, "..");
 const EXAMPLES = ["customer-onboarding", "transaction-processing", "notification-platform"];
@@ -32,7 +38,11 @@ if (!tarball) {
 const problems: string[] = [];
 const extract = mkdtempSync(join(tmpdir(), "os-audit-"));
 try {
-  execFileSync("tar", ["-xzf", tarball, "-C", extract]);
+  for (const [path, body] of readTarball(tarball)) {
+    if (path.split("/").includes("..") || path.startsWith("/")) throw new Error(`unsafe path in tarball: ${path}`);
+    mkdirSync(dirname(join(extract, path)), { recursive: true });
+    writeFileSync(join(extract, path), body);
+  }
   const pkgRoot = join(extract, "package");
   const files = walk(pkgRoot).map((f) => relative(pkgRoot, f).split(sep).join("/"));
   const pkg = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8")) as Record<string, any>;
@@ -46,6 +56,7 @@ try {
     /^dist\/(cli|engine|testing|chunks)\/[\w.-]+\.js$/,
     /^dist\/types\/(engine|testing)\/[\w.-]+\.d\.ts$/,
     /^dist\/web\/index\.html$/,
+    /^dist\/web\/THIRD-PARTY-LICENSES\.md$/,
     /^dist\/web\/assets\/[\w.-]+\.(js|css|svg|woff2?)$/,
     /^dist\/docs\/(user-guide|modelling-guide|reference)\.md$/,
     /^dist\/templates\/workspace\/(README\.md|AGENTS\.md|CLAUDE\.md|gitignore|tsconfig\.json)$/,
@@ -53,7 +64,7 @@ try {
     new RegExp(`^dist/templates/examples/(${EXAMPLES.join("|")})/(system\\.json|scenarios\\.json|presentation\\.json|requirements\\.md|[\\w-]+\\.test\\.ts)$`),
   ];
   for (const file of files) if (!allowed.some((re) => re.test(file))) problems.push(`unexpected file in package: ${file}`);
-  for (const required of ["dist/cli/main.js", "dist/engine/index.js", "dist/testing/index.js", "dist/web/index.html", "dist/docs/user-guide.md", "dist/docs/modelling-guide.md", "dist/docs/reference.md", "dist/templates/starter/system.json", "CHANGELOG.md"]) {
+  for (const required of ["dist/cli/main.js", "dist/engine/index.js", "dist/testing/index.js", "dist/web/index.html", `dist/web/${NOTICES_FILE}`, "dist/docs/user-guide.md", "dist/docs/modelling-guide.md", "dist/docs/reference.md", "dist/templates/starter/system.json", "CHANGELOG.md"]) {
     if (!files.includes(required)) problems.push(`missing from package: ${required}`);
   }
   for (const name of EXAMPLES) if (!files.includes(`dist/templates/examples/${name}/system.json`)) problems.push(`missing example template: ${name}`);
@@ -116,17 +127,53 @@ try {
   if (pkg.bin?.["orchestration-studio"] !== "dist/cli/main.js") problems.push("bin orchestration-studio is not dist/cli/main.js");
   if (!readFileSync(join(pkgRoot, "dist", "cli", "main.js"), "utf8").startsWith("#!/usr/bin/env node")) problems.push("dist/cli/main.js has no shebang");
 
-  // 7. Relative links in the README and the shipped docs resolve inside the package -------------
-  // The README links docs/<x>.md (the repository layout); the package ships them as dist/docs/<x>.md.
-  const linked = (from: string, target: string) => {
-    const path = target.split("#")[0];
-    if (from === "README.md") return path.startsWith("docs/") ? `dist/${path}` : path;
-    return join(from, "..", path).split(sep).join("/");
-  };
-  for (const doc of ["README.md", "CHANGELOG.md", ...files.filter((f) => f.startsWith("dist/docs/"))]) {
+  // 7. Package metadata ---------------------------------------------------------------------------
+  const repoUrl = /^git\+(https:\/\/github\.com\/[\w.-]+\/[\w.-]+?)\.git$/.exec(pkg.repository?.url ?? "")?.[1];
+  if (pkg.repository?.type !== "git" || !repoUrl) problems.push(`repository must be { "type": "git", "url": "git+https://github.com/<owner>/<repo>.git" }, got ${JSON.stringify(pkg.repository)}`);
+  if (repoUrl && pkg.homepage !== `${repoUrl}#readme`) problems.push(`homepage must be ${repoUrl}#readme, got ${pkg.homepage}`);
+  if (repoUrl && pkg.bugs?.url !== `${repoUrl}/issues`) problems.push(`bugs.url must be ${repoUrl}/issues, got ${JSON.stringify(pkg.bugs)}`);
+  if (pkg.license !== "MIT") problems.push(`license must be MIT, got ${pkg.license}`);
+  if (typeof pkg.engines?.node !== "string") problems.push("engines.node is missing");
+
+  // 8. Links ----------------------------------------------------------------------------------------
+  // The shipped docs link each other relatively, inside the package. The README is also shown on
+  // npmjs.com, where relative links don't resolve, so it links to the repository at this version's tag.
+  for (const doc of ["CHANGELOG.md", ...files.filter((f) => f.startsWith("dist/docs/"))]) {
     for (const [, target] of readFileSync(join(pkgRoot, doc), "utf8").matchAll(/\]\(([^)\s]+)\)/g)) {
-      if (/^[a-z]+:|^#/.test(target)) continue;
-      if (!files.includes(linked(doc, target))) problems.push(`${doc} links to ${target}, which is not in the package`);
+      if (/^[a-z]+:|^#/.test(target!)) continue;
+      if (!files.includes(join(doc, "..", target!.split("#")[0]!).split(sep).join("/"))) problems.push(`${doc} links to ${target}, which is not in the package`);
+    }
+  }
+  const tagged = repoUrl ? `${repoUrl}/blob/v${pkg.version}/` : null;
+  for (const [, target] of readFileSync(join(pkgRoot, "README.md"), "utf8").matchAll(/\]\(([^)\s]+)\)/g)) {
+    if (/^#/.test(target!) || (/^https?:/.test(target!) && !target!.startsWith(repoUrl ?? "\0"))) continue;
+    if (repoUrl && /^(\/(issues|security|releases)(\/[\w/-]*)?)?$/.test(target!.slice(repoUrl.length))) continue; // the repository's own pages
+    if (!tagged || !target!.startsWith(tagged)) {
+      problems.push(`README.md links to ${target}; links into the repository must be absolute, at this version's tag (${tagged ?? "<repository>/blob/v<version>/"}…)`);
+      continue;
+    }
+    const path = target!.slice(tagged.length).split("#")[0]!;
+    if (!existsSync(join(ROOT, path))) problems.push(`README.md links to ${path}, which does not exist in this checkout`);
+  }
+
+  // 9. Third-party notices are complete; the Node bundles contain no third-party code --------------
+  const notices = parseNotices(readFileSync(join(pkgRoot, "dist", "web", NOTICES_FILE), "utf8"));
+  const expected = bundledPackages(ROOT);
+  const noticed = new Map(notices.map((n) => [n.name, n]));
+  for (const p of expected) {
+    const n = noticed.get(p.name);
+    if (!n) problems.push(`${NOTICES_FILE} lacks bundled package ${p.name} ${p.version}`);
+    else if (n.version !== p.version) problems.push(`${NOTICES_FILE} lists ${p.name} ${n.version}, but ${p.version} is locked`);
+    else if (n.body.length < 100) problems.push(`${NOTICES_FILE} has no licence text for ${p.name}`);
+  }
+  for (const n of notices) if (!expected.some((p) => p.name === n.name)) problems.push(`${NOTICES_FILE} lists ${n.name}, which is not a bundled package (scripts/third-party.ts)`);
+  for (const file of files.filter((f) => /^dist\/(cli|engine|testing|chunks)\/.*\.js$/.test(f))) {
+    const text = readFileSync(join(pkgRoot, file), "utf8");
+    for (const [, spec] of text.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;\n]*?\bfrom\s*"([^"]+)"/g)) {
+      if (!spec!.startsWith(".") && !spec!.startsWith("node:") && spec !== "zod") problems.push(`${file} imports ${spec}, which is neither zod nor a Node built-in`);
+    }
+    for (const [, spec] of text.matchAll(/\bimport\(\s*"([^"]+)"\s*\)/g)) {
+      if (!spec!.startsWith(".") && !spec!.startsWith("node:")) problems.push(`${file} dynamically imports ${spec}`);
     }
   }
 
