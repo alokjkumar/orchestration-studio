@@ -13,7 +13,9 @@
       "component": "budget-service",
       "label": "Get remaining budget",
       "description": "Returns status \"found\" or \"unavailable\". When found, remaining is the remaining budget in minor units (cents).",
-      "response": { "status": "found", "remaining": 50000 }
+      "request": { "department": { "type": "string", "label": "Department" } },
+      "response": { "status": { "found": { "label": "Found", "fields": { "remaining": { "type": "integer", "label": "Remaining budget (cents)" } } }, "unavailable": { "label": "Service unavailable" } } },
+      "default": { "status": "found", "remaining": 50000 }
     }
   ],
   "input": {

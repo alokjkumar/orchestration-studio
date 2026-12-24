@@ -22,7 +22,19 @@
       "id": "lookup",
       "component": "lookup-service",
       "label": "Look up subject",
+      "request": {
+        "subjectId": { "type": "string" },
+        "attempt": { "type": "integer", "min": 0 }
+      },
       "response": {
+        "status": {
+          "found": { "fields": { "token": { "type": "string", "optional": true } } },
+          "not_found": {},
+          "unavailable": {},
+          "timeout": {}
+        }
+      },
+      "default": {
         "status": "found",
         "token": "tok-default"
       }
@@ -31,7 +43,21 @@
       "id": "submit",
       "component": "submit-service",
       "label": "Submit request",
+      "request": {
+        "subjectId": { "type": "string" },
+        "token": { "type": "string" },
+        "attempt": { "type": "integer", "min": 0 },
+        "mode": { "type": "string", "values": ["standard", "retry"] }
+      },
       "response": {
+        "status": {
+          "accepted": { "fields": { "receiptId": { "type": "string", "optional": true } } },
+          "rejected": {},
+          "unavailable": {},
+          "timeout": {}
+        }
+      },
+      "default": {
         "status": "accepted",
         "receiptId": "rcpt-default"
       }

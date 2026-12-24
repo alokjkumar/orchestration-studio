@@ -33,6 +33,23 @@ describe(`${SYSTEM} coverage`, () => {
   });
 });
 
+describe(`${SYSTEM} service contracts`, () => {
+  // These responses break a service's declared contract. They are scenario configuration
+  // errors (INVALID_SCENARIO), never business outcomes: a workflow can rely on the contract.
+  // Each case was a scenario before contracts existed; see requirements.md, "Service contracts".
+  const issuesFor = (mocks: Record<string, unknown>) => {
+    const result = simulate(definition, { mocks });
+    return result.status === "error" && result.error.code === "INVALID_SCENARIO" ? result.error.issues : undefined;
+  };
+
+  it.each([
+    ["sms-malformed-response-email-fallback", { sendSms: { messageId: "sms-0001" } }, "mocks.sendSms.status", 'required field "status" is missing'],
+    ["preferences-malformed", { getPreferences: { status: "found", smsOptIn: "yes", emailOptIn: true } }, "mocks.getPreferences.smsOptIn", 'expected boolean, got "yes"'],
+  ] as const)("rejects %s", (_name, mocks, path, message) => {
+    expect(issuesFor(mocks)).toContainEqual({ path, message: expect.stringContaining(message) });
+  });
+});
+
 describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants: %s`, (_name, scenario) => {
   const result = simulate(definition, scenario);
   const calls = (operation: string) =>

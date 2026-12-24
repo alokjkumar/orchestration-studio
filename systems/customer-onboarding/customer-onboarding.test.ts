@@ -35,6 +35,25 @@ describe(`${SYSTEM} coverage`, () => {
   });
 });
 
+describe(`${SYSTEM} service contracts`, () => {
+  // These responses break a service's declared contract. They are scenario configuration
+  // errors (INVALID_SCENARIO), never business outcomes: a workflow can rely on the contract.
+  // Each case was a scenario before contracts existed; see requirements.md, "Service contracts".
+  const issuesFor = (mocks: Record<string, unknown>) => {
+    const result = simulate(definition, { mocks });
+    return result.status === "error" && result.error.code === "INVALID_SCENARIO" ? result.error.issues : undefined;
+  };
+
+  it.each([
+    ["directory-response-missing-status", { findCustomer: {} }, "mocks.findCustomer.status", 'required field "status" is missing'],
+    ["directory-response-unrecognised-status", { findCustomer: { status: "FOUND" } }, "mocks.findCustomer.status", '"FOUND" is not a declared status'],
+    ["account-created-without-id", { createAccount: { status: "created" } }, "mocks.createAccount.accountId", 'required field "accountId" is missing'],
+    ["account-response-unrecognised-status", { createAccount: { status: "pending", accountId: "acct-0002" } }, "mocks.createAccount.status", '"pending" is not a declared status'],
+  ] as const)("rejects %s", (_name, mocks, path, message) => {
+    expect(issuesFor(mocks)).toContainEqual({ path, message: expect.stringContaining(message) });
+  });
+});
+
 describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants: %s`, (_name, scenario) => {
   const result = simulate(definition, scenario);
   const calls = (operation: string) => result.trace.filter((e) => e.nodeType === "service" && e.operation.id === operation);

@@ -104,7 +104,7 @@ export function configFromScenario(system: SystemDefinition, scenario: ScenarioD
 
   const mockDrafts: Record<string, MockDraft> = {};
   for (const op of system.operations) {
-    mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.response as JsonObject) : { mode: "default" };
+    mockDrafts[op.id] = Object.hasOwn(mocks, op.id) ? mockDraftFromScenario(mocks[op.id]!, op.default as JsonObject) : { mode: "default" };
   }
   const events = (scenario?.events ?? []).map((e) => eventDraftFromDelivered(system, e));
   return { inputs, extraInputs, mocks: mockDrafts, events };

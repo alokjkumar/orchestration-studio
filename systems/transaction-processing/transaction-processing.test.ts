@@ -30,19 +30,45 @@ describe(`${SYSTEM} coverage`, () => {
       "fraud-risk-below-threshold",
       "fraud-risk-fractional-below-threshold",
       "fraud-risk-fractional-at-or-above-threshold",
-      "fraud-score-negative",
-      "fraud-score-above-maximum",
-      "fraud-score-null",
       "fraud-service-unavailable",
       "account-closed",
       "account-in-closure",
       "account-seized",
-      "account-status-unrecognised",
-      "account-status-missing",
       "account-service-unavailable",
     ]) {
       expect(names).toContain(required);
     }
+  });
+});
+
+describe(`${SYSTEM} service contracts`, () => {
+  // These responses break a service's declared contract. They are scenario configuration
+  // errors (INVALID_SCENARIO), never business outcomes: a workflow can rely on the contract.
+  // Each case was a scenario before contracts existed; see requirements.md, "Service contracts".
+  const issuesFor = (mocks: Record<string, unknown>) => {
+    const result = simulate(definition, { mocks });
+    return result.status === "error" && result.error.code === "INVALID_SCENARIO" ? result.error.issues : undefined;
+  };
+
+  it.each([
+    ["account-status-unrecognised", { getAccountStatus: { status: "FROZEN" } }, "mocks.getAccountStatus.status", '"FROZEN" is not a declared status'],
+    ["account-status-lowercase", { getAccountStatus: { status: "open" } }, "mocks.getAccountStatus.status", '"open" is not a declared status'],
+    ["account-status-missing", { getAccountStatus: {} }, "mocks.getAccountStatus.status", 'required field "status" is missing'],
+    ["account-status-null", { getAccountStatus: { status: null } }, "mocks.getAccountStatus.status", "null is not a declared status"],
+    ["account-status-not-text", { getAccountStatus: { status: 1 } }, "mocks.getAccountStatus.status", "1 is not a declared status"],
+    ["fraud-score-negative", { scoreTransaction: { status: "ok", riskScore: -0.01 } }, "mocks.scoreTransaction.riskScore", "-0.01 is below the minimum 0"],
+    ["fraud-score-above-maximum", { scoreTransaction: { status: "ok", riskScore: 100.01 } }, "mocks.scoreTransaction.riskScore", "100.01 is above the maximum 100"],
+    ["fraud-score-null", { scoreTransaction: { status: "ok", riskScore: null } }, "mocks.scoreTransaction.riskScore", "expected number, got null"],
+    ["fraud-response-unknown-status", { scoreTransaction: { status: "degraded", riskScore: 10 } }, "mocks.scoreTransaction.status", '"degraded" is not a declared status'],
+    ["fraud-score-field-missing", { scoreTransaction: { status: "ok" } }, "mocks.scoreTransaction.riskScore", 'required field "riskScore" is missing'],
+    ["fraud-score-not-a-number", { scoreTransaction: { status: "ok", riskScore: "85" } }, "mocks.scoreTransaction.riskScore", 'expected number, got "85"'],
+    ["fraud-score-boolean", { scoreTransaction: { status: "ok", riskScore: true } }, "mocks.scoreTransaction.riskScore", "expected number, got true"],
+    ["fraud-score-object", { scoreTransaction: { status: "ok", riskScore: { value: 95 } }}, "mocks.scoreTransaction.riskScore", 'expected number, got {"value":95}'],
+    ["fraud-status-missing", { scoreTransaction: { riskScore: 95 } }, "mocks.scoreTransaction.status", 'required field "status" is missing'],
+    ["fraud-response-empty", { scoreTransaction: {} }, "mocks.scoreTransaction.status", 'required field "status" is missing'],
+    ["fraud-status-not-text", { scoreTransaction: { status: 503, riskScore: 10 } }, "mocks.scoreTransaction.status", "503 is not a declared status"],
+  ] as const)("rejects %s", (_name, mocks, path, message) => {
+    expect(issuesFor(mocks)).toContainEqual({ path, message: expect.stringContaining(message) });
   });
 });
 

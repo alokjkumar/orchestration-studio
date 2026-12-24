@@ -26,14 +26,16 @@
       "component": "customer-directory",
       "label": "Find customer by email",
       "description": "Returns status \"found\" (an account already exists for this email) or \"not_found\". Returns \"unavailable\" or \"timeout\" when the directory cannot answer. Any other status is an invalid response.",
-      "response": { "status": "not_found" }
+      "response": { "status": { "found": { "label": "Account exists" }, "not_found": { "label": "No account" }, "unavailable": { "label": "Directory unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "not_found" }
     },
     {
       "id": "createAccount",
       "component": "account-service",
       "label": "Create account",
       "description": "Returns status \"created\" with the new accountId, or \"failed\" when the account could not be created. Returns \"unavailable\" or \"timeout\" when the service cannot answer. Any other status, or \"created\" without an accountId, is an invalid response.",
-      "response": { "status": "created", "accountId": "acct-0001" }
+      "response": { "status": { "created": { "label": "Created", "fields": { "accountId": { "type": "string", "label": "Account ID" } } }, "failed": { "label": "Refused" }, "unavailable": { "label": "Service unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "created", "accountId": "acct-0001" }
     }
   ],
   "input": {

@@ -10,6 +10,7 @@
 import { z } from "zod";
 import type {
   Node,
+  NodeOfType,
   ScenarioDefinition,
   SystemDefinition,
   ValidationIssue,
@@ -51,6 +52,7 @@ export const ERROR_CODES = [
   "INVALID_EVENT",
   "INVALID_CHECKPOINT",
   "STALE_CHECKPOINT",
+  "CONTRACT_VIOLATION",
 ] as const;
 
 export const DEFAULT_MAX_STEPS = 100;
@@ -228,12 +230,83 @@ export const NodeSchema = z.discriminatedUnion(
 
 const ComponentSchema = z.strictObject({ id: Identifier, label: Label, description: z.string().optional() });
 
+/**
+ * A declared field of a service contract (request or response) or of an event payload:
+ * a flat primitive with a type and optional constraints. The engine enforces it, so a
+ * workflow never has to check a field's type or range itself.
+ */
+export const FieldSpecSchema = z
+  .strictObject({
+    type: z.enum(INPUT_TYPES, { error: (iss) => `unsupported field type ${JSON.stringify(iss.input)}; expected one of: ${INPUT_TYPES.join(", ")}` }),
+    label: Label.optional(),
+    description: z.string().optional(),
+    /** The only values the field may take. */
+    values: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1, "must list at least one value").optional(),
+    /** Inclusive numeric bounds (integer and number fields only). */
+    min: z.number().optional(),
+    max: z.number().optional(),
+    /** The field may be absent. Absent is not a value: it is never matched by a value. */
+    optional: z.boolean().optional(),
+  })
+  .superRefine((field, ctx) => {
+    const numeric = field.type === "integer" || field.type === "number";
+    if (!numeric && (field.min !== undefined || field.max !== undefined)) {
+      ctx.addIssue({ code: "custom", message: `"min" and "max" apply only to integer and number fields, not ${field.type}` });
+    }
+    if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
+      ctx.addIssue({ code: "custom", path: ["min"], message: `min ${field.min} is greater than max ${field.max}` });
+    }
+    const seen = new Set<string>();
+    (field.values ?? []).forEach((value, i) => {
+      if (!matchesInputType(value, field.type)) {
+        ctx.addIssue({ code: "custom", path: ["values", i], message: `${JSON.stringify(value)} is not a valid ${field.type}` });
+      } else if (field.min !== undefined && (value as number) < field.min) {
+        ctx.addIssue({ code: "custom", path: ["values", i], message: `${JSON.stringify(value)} is below min ${field.min}` });
+      } else if (field.max !== undefined && (value as number) > field.max) {
+        ctx.addIssue({ code: "custom", path: ["values", i], message: `${JSON.stringify(value)} is above max ${field.max}` });
+      }
+      const key = JSON.stringify(value);
+      if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["values", i], message: `duplicate value ${key}` });
+      seen.add(key);
+    });
+  });
+
+const FieldsSchema = z.record(Identifier, FieldSpecSchema);
+
+/** One possible `status` of a response, with the fields present only for that status. */
+const StatusVariantSchema = z.strictObject({
+  label: Label.optional(),
+  description: z.string().optional(),
+  fields: FieldsSchema.default({}),
+});
+
+/**
+ * A response contract: fields every response has, and optionally a set of `status`
+ * values, each with its own extra fields. With `status`, every response carries a
+ * `status` field holding one of the declared values.
+ */
+const ResponseContractSchema = z.strictObject(
+  {
+    fields: FieldsSchema.default({}),
+    status: z
+      .record(Identifier, StatusVariantSchema)
+      .refine((s) => Object.keys(s).length > 0, "must declare at least one status")
+      .optional(),
+  },
+  { error: () => 'must be a response contract: { "fields": { ... } } and/or { "status": { "<value>": { "fields": { ... } } } }' },
+);
+
 const OperationSchema = z.strictObject({
   id: Identifier,
   component: Identifier,
   label: Label,
   description: z.string().optional(),
-  response: JsonObjectSchema,
+  /** The request contract: the fields every call must send. Omitted: the operation takes no request. */
+  request: FieldsSchema.optional(),
+  /** The response contract. */
+  response: ResponseContractSchema,
+  /** The default mocked response, used when a scenario does not override it. Must satisfy the contract. */
+  default: JsonObjectSchema,
 });
 
 const InputFieldSchema = z
@@ -259,11 +332,23 @@ const InputFieldSchema = z
  * when the event is delivered; "default" only pre-fills forms and is never applied
  * by the engine.
  */
+const EventPayloadFieldSchema = InputFieldSchema.safeExtend({
+  /** The only values the field may take; a delivery with any other value is rejected. */
+  values: z.array(z.union([z.string(), z.number(), z.boolean()])).min(1, "must list at least one value").optional(),
+}).superRefine((field, ctx) => {
+  (field.values ?? []).forEach((value, i) => {
+    if (!matchesInputType(value, field.type)) ctx.addIssue({ code: "custom", path: ["values", i], message: `${JSON.stringify(value)} is not a valid ${field.type}` });
+  });
+  if (field.values && field.default !== undefined && !field.values.some((v) => v === field.default)) {
+    ctx.addIssue({ code: "custom", path: ["default"], message: `default ${JSON.stringify(field.default)} is not one of the declared values` });
+  }
+});
+
 const EventDeclarationSchema = z.strictObject({
   id: Identifier,
   label: Label,
   description: z.string().optional(),
-  payload: z.record(Identifier, InputFieldSchema).default({}),
+  payload: z.record(Identifier, EventPayloadFieldSchema).default({}),
 });
 
 export const SystemSchema = z.strictObject({
@@ -339,6 +424,8 @@ export type SystemValidationResult =
 export function validateSystem(raw: unknown): SystemValidationResult {
   const unsafe = findForbiddenKeys(raw);
   if (unsafe.length > 0) return { ok: false, errors: unsafe, warnings: [] };
+  const formatOne = findFormatOneShapes(raw);
+  if (formatOne.length > 0) return { ok: false, errors: formatOne, warnings: [] };
 
   const parsed = SystemSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, errors: formatZodIssues(parsed.error), warnings: [] };
@@ -375,8 +462,10 @@ export function validateScenarioFile(system: SystemDefinition, raw: unknown): Sc
     if (seenNames.has(scenario.name)) errors.push({ path: `${at}.name`, message: `duplicate scenario name "${scenario.name}"` });
     seenNames.add(scenario.name);
 
-    for (const op of Object.keys(scenario.mocks)) {
-      if (!operationIds.has(op)) errors.push({ path: `${at}.mocks.${op}`, message: `unknown operation "${op}"` });
+    for (const [op, mock] of Object.entries(scenario.mocks)) {
+      const operation = system.operations.find((o) => o.id === op);
+      if (!operation) errors.push({ path: `${at}.mocks.${op}`, message: `unknown operation "${op}"` });
+      else for (const issue of checkMock(operation, mock)) errors.push({ path: joinPath(`${at}.mocks.${op}`, issue.path), message: issue.message });
     }
     scenario.events.forEach((event, j) => {
       if (!eventIds.has(event.event)) errors.push({ path: `${at}.events[${j}].event`, message: `unknown event "${event.event}"` });
@@ -415,6 +504,149 @@ export function validateScenarioFile(system: SystemDefinition, raw: unknown): Sc
 // ---------------------------------------------------------------------------
 // Helpers (exported where the simulator shares them)
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Service contracts
+// ---------------------------------------------------------------------------
+
+type FieldSpec = z.output<typeof FieldSpecSchema>;
+type ContractOperation = z.output<typeof OperationSchema>;
+
+/** The problem with a value for a declared field, or null if it conforms. */
+export function checkFieldValue(spec: FieldSpec, value: unknown): string | null {
+  if (!matchesInputType(value, spec.type)) {
+    const hint = spec.type === "integer" ? " (a safe integer)" : "";
+    return `expected ${spec.type}${hint}, got ${JSON.stringify(value) ?? String(value)}`;
+  }
+  if (spec.values && !spec.values.some((allowed) => allowed === value)) {
+    return `${JSON.stringify(value)} is not one of: ${spec.values.map((v) => JSON.stringify(v)).join(", ")}`;
+  }
+  if (spec.min !== undefined && (value as number) < spec.min) return `${JSON.stringify(value)} is below the minimum ${spec.min}`;
+  if (spec.max !== undefined && (value as number) > spec.max) return `${JSON.stringify(value)} is above the maximum ${spec.max}`;
+  return null;
+}
+
+/**
+ * The fields a response with this status has, besides `status` itself: the shared fields
+ * plus that status's own. Without a status (or for an operation without statuses), the
+ * shared fields only.
+ */
+export function responseFields(operation: ContractOperation, status?: string): Record<string, FieldSpec> {
+  const variant = status !== undefined && operation.response.status && Object.hasOwn(operation.response.status, status) ? operation.response.status[status] : undefined;
+  return { ...operation.response.fields, ...(variant?.fields ?? {}) };
+}
+
+/** The declared `status` values of an operation, or null if its responses have no status. */
+export function responseStatuses(operation: ContractOperation): string[] | null {
+  return operation.response.status ? Object.keys(operation.response.status) : null;
+}
+
+/**
+ * Where a response field is declared: its spec, and the statuses it is present for
+ * ("all" for shared fields and for `status` itself). Undefined if it is not declared.
+ */
+export function findResponseField(operation: ContractOperation, field: string): { spec: FieldSpec; statuses: "all" | string[] } | undefined {
+  const statuses = responseStatuses(operation);
+  if (field === "status" && statuses) return { spec: { type: "string", values: statuses }, statuses: "all" };
+  if (Object.hasOwn(operation.response.fields, field)) return { spec: operation.response.fields[field]!, statuses: "all" };
+  const owners = Object.entries(operation.response.status ?? {}).filter(([, v]) => Object.hasOwn(v.fields, field));
+  if (owners.length === 0) return undefined;
+  return { spec: owners[0]![1].fields[field]!, statuses: owners.map(([s]) => s) };
+}
+
+/**
+ * Check a response object against an operation's contract. Paths are relative to the
+ * response (e.g. "riskScore"). Unknown fields, missing required fields, wrong types,
+ * undeclared values and out-of-range numbers are all reported.
+ */
+export function checkResponse(operation: ContractOperation, response: unknown): ValidationIssue[] {
+  if (response === null || typeof response !== "object" || Array.isArray(response)) {
+    return [{ path: "", message: "a response must be a JSON object" }];
+  }
+  const issues: ValidationIssue[] = [];
+  const body = response as Record<string, unknown>;
+  const statuses = responseStatuses(operation);
+  let status: string | undefined;
+  if (statuses) {
+    if (!Object.hasOwn(body, "status")) {
+      issues.push({ path: "status", message: `required field "status" is missing (one of: ${statuses.join(", ")})` });
+    } else if (typeof body.status !== "string" || !statuses.includes(body.status)) {
+      issues.push({ path: "status", message: `${JSON.stringify(body.status)} is not a declared status; expected one of: ${statuses.join(", ")}` });
+    } else {
+      status = body.status;
+    }
+  }
+  const fields = responseFields(operation, status);
+  for (const key of Object.keys(body)) {
+    if (statuses && key === "status") continue;
+    if (Object.hasOwn(fields, key)) continue;
+    const elsewhere = findResponseField(operation, key);
+    issues.push({
+      path: key,
+      message: elsewhere && elsewhere.statuses !== "all"
+        ? `field "${key}" is only part of a response with status ${elsewhere.statuses.map((s) => `"${s}"`).join(" or ")}`
+        : `field "${key}" is not declared in the contract of "${operation.id}"`,
+    });
+  }
+  // Without a known status, only the shared fields can be checked.
+  for (const [key, spec] of Object.entries(fields)) {
+    if (!Object.hasOwn(body, key)) {
+      if (!spec.optional) issues.push({ path: key, message: `required field "${key}" is missing${status ? ` (status "${status}")` : ""}` });
+      continue;
+    }
+    const problem = checkFieldValue(spec, body[key]);
+    if (problem) issues.push({ path: key, message: problem });
+  }
+  return issues;
+}
+
+/** Append a relative path ("field", "[1].field" or "") to a location. */
+export function joinPath(base: string, relative: string): string {
+  if (relative === "") return base;
+  return relative.startsWith("[") ? `${base}${relative}` : `${base}.${relative}`;
+}
+
+/**
+ * Check a scenario mock (a response or a sequence of responses) against the contract.
+ * Paths start at the mock, e.g. "[1].riskScore". Structural problems (an empty sequence,
+ * a non-object entry) are reported by the schema, not here.
+ */
+export function checkMock(operation: ContractOperation, mock: unknown): ValidationIssue[] {
+  if (Array.isArray(mock)) {
+    return mock.flatMap((response, i) =>
+      response !== null && typeof response === "object" && !Array.isArray(response)
+        ? checkResponse(operation, response).map((issue) => ({ path: issue.path ? `[${i}].${issue.path}` : `[${i}]`, message: issue.message }))
+        : [],
+    );
+  }
+  return checkResponse(operation, mock);
+}
+
+/**
+ * Definitions in the format before service contracts (format 1) fail validation with
+ * these hints, so an assistant can migrate a workspace from the errors alone.
+ */
+function findFormatOneShapes(raw: unknown): ValidationIssue[] {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const issues: ValidationIssue[] = [];
+  const { operations } = raw as { operations?: unknown };
+  if (Array.isArray(operations)) {
+    operations.forEach((op, i) => {
+      if (op === null || typeof op !== "object") return;
+      const { response, default: fallback } = op as { response?: unknown; default?: unknown };
+      const looksLikeContract =
+        response !== null && typeof response === "object" && !Array.isArray(response) && Object.keys(response).every((k) => k === "fields" || k === "status");
+      if (response !== undefined && fallback === undefined && !looksLikeContract) {
+        issues.push({
+          path: `operations[${i}].response`,
+          message:
+            'this is a format-1 example response. Rename it to "default" and declare the response contract in "response" ({ "fields": { ... } } and/or { "status": { ... } }). See "Migrating from format 1" in the reference.',
+        });
+      }
+    });
+  }
+  return issues;
+}
 
 export function matchesInputType(value: unknown, type: (typeof INPUT_TYPES)[number]): boolean {
   switch (type) {
@@ -512,7 +744,7 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
     return seen;
   };
   const componentIds = findDuplicates(system.components.map((c) => c.id), "components", "component");
-  const operationIds = findDuplicates(system.operations.map((o) => o.id), "operations", "operation");
+  findDuplicates(system.operations.map((o) => o.id), "operations", "operation");
   const nodeIds = findDuplicates(system.nodes.map((n) => n.id), "nodes", "node");
   findDuplicates(system.events.map((e) => e.id), "events", "event");
   const operations = new Map(system.operations.map((o) => [o.id, o]));
@@ -520,6 +752,16 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
 
   system.operations.forEach((op, i) => {
     if (!componentIds.has(op.component)) add(`operations[${i}].component`, `unknown component "${op.component}"`);
+    for (const [key] of Object.entries(op.response.fields)) {
+      if (key === "status" && op.response.status) add(`operations[${i}].response.fields.status`, `"status" is declared by the response's "status" variants`);
+      for (const [status, variant] of Object.entries(op.response.status ?? {})) {
+        if (Object.hasOwn(variant.fields, key)) add(`operations[${i}].response.status.${status}.fields.${key}`, `field "${key}" is already a shared response field`);
+      }
+    }
+    for (const [status, variant] of Object.entries(op.response.status ?? {})) {
+      if (Object.hasOwn(variant.fields, "status")) add(`operations[${i}].response.status.${status}.fields.status`, `"status" cannot be a variant field`);
+    }
+    for (const issue of checkResponse(op, op.default)) add(`operations[${i}] (${op.id}).default${issue.path ? `.${issue.path}` : ""}`, issue.message);
   });
 
   const triggers = system.nodes.filter((n) => n.type === "trigger");
@@ -549,6 +791,7 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         else if (op.component !== node.target) {
           add(`${at}.operation`, `operation "${op.id}" belongs to component "${op.component}", not "${node.target}"`);
         }
+        if (op) checkRequestContract(system, op, node, at, add);
         break;
       }
       case "action": {
@@ -580,8 +823,11 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         checkStateKey(path, first);
         if (rest.length > 0) add(path, `state key "${first}" is a primitive and has no nested path`);
       } else if (scope === "responses") {
-        if (!operationIds.has(first)) add(path, `operation "${first}" is not declared`);
-        if (rest.length === 0) add(path, `reference "${source.ref}" must address a field inside the response`);
+        const op = operations.get(first);
+        if (!op) add(path, `operation "${first}" is not declared`);
+        else if (rest.length === 0) add(path, `reference "${source.ref}" must address a field inside the response`);
+        else if (!findResponseField(op, rest[0]!)) add(path, `the contract of "${first}" declares no response field "${rest[0]}"`);
+        else if (rest.length > 1) add(path, `response field "${rest[0]}" is a primitive and has no nested path`);
       } else if (scope === "events") {
         const event = events.get(first);
         if (!event) add(path, `event "${first}" is not declared`);
@@ -593,6 +839,75 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
   });
 
   return errors;
+}
+
+/** The value type a value source is known to have before the run, or null if only the run can tell. */
+function staticTypeOf(system: SystemDefinition, source: ValueSource): { type: (typeof INPUT_TYPES)[number]; spec?: FieldSpec } | null {
+  if (!("ref" in source)) {
+    const v = source.value;
+    if (typeof v === "string") return { type: "string" };
+    if (typeof v === "boolean") return { type: "boolean" };
+    if (Number.isSafeInteger(v)) return { type: "integer" };
+    if (typeof v === "number") return { type: "number" };
+    return null;
+  }
+  const [scope, first, second] = source.ref.split(".");
+  if (scope === "input" && Object.hasOwn(system.input, first!)) return { type: system.input[first!]!.type };
+  if (scope === "responses") {
+    const op = system.operations.find((o) => o.id === first);
+    const found = op && second !== undefined ? findResponseField(op, second) : undefined;
+    return found ? { type: found.spec.type, spec: found.spec } : null;
+  }
+  if (scope === "events") {
+    const field = system.events.find((e) => e.id === first)?.payload[second ?? ""];
+    return field ? { type: field.type } : null;
+  }
+  return null;
+}
+
+/** True if every value of type `actual` is a valid `expected` (an integer is a number). */
+function typeFits(actual: (typeof INPUT_TYPES)[number], expected: (typeof INPUT_TYPES)[number]): boolean {
+  return actual === expected || (actual === "integer" && expected === "number");
+}
+
+/**
+ * A service node's request must send exactly the fields the operation's request contract
+ * declares (optional ones may be left out). Values whose type is known before the run are
+ * checked here; the rest (e.g. state) are checked when the call is made.
+ */
+function checkRequestContract(
+  system: SystemDefinition,
+  op: ContractOperation,
+  node: NodeOfType<"service">,
+  at: string,
+  add: (path: string, message: string) => void,
+): void {
+  const contract = op.request;
+  const request = node.request ?? {};
+  if (!contract) {
+    if (node.request) add(`${at}.request`, `operation "${op.id}" declares no request; remove "request" or declare one in the operation's contract`);
+    return;
+  }
+  for (const [field, spec] of Object.entries(contract)) {
+    if (!Object.hasOwn(request, field)) {
+      if (!spec.optional) add(`${at}.request`, `required request field "${field}" of "${op.id}" is missing`);
+      continue;
+    }
+    const source = request[field]!;
+    const where = `${at}.request.${field}`;
+    if ("value" in source) {
+      const problem = checkFieldValue(spec, source.value);
+      if (problem) add(where, problem);
+      continue;
+    }
+    const known = staticTypeOf(system, source);
+    if (known && !typeFits(known.type, spec.type) && !(known.type === "number" && spec.type === "integer")) {
+      add(where, `"${source.ref}" is ${known.type === "integer" ? "an" : "a"} ${known.type}, but "${op.id}" expects ${spec.type === "integer" ? "an" : "a"} ${spec.type}`);
+    }
+  }
+  for (const field of Object.keys(request)) {
+    if (!Object.hasOwn(contract, field)) add(`${at}.request.${field}`, `"${op.id}" declares no request field "${field}"`);
+  }
 }
 
 function findUnreachableNodes(system: SystemDefinition): ValidationWarning[] {

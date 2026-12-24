@@ -27,6 +27,9 @@
       "label": "Get available balance",
       "description": "Returns the available balance in minor units.",
       "response": {
+        "fields": { "availableBalance": { "type": "integer" } }
+      },
+      "default": {
         "availableBalance": 10000
       }
     },
@@ -36,6 +39,9 @@
       "label": "Screen transaction",
       "description": "Returns status \"passed\", \"failed\" or \"timeout\".",
       "response": {
+        "status": { "passed": {}, "failed": {}, "timeout": {} }
+      },
+      "default": {
         "status": "passed"
       }
     },
@@ -45,6 +51,9 @@
       "label": "Reserve funds",
       "description": "Returns status \"reserved\" or \"failed\".",
       "response": {
+        "status": { "reserved": { "fields": { "reservationId": { "type": "string" } } }, "failed": {} }
+      },
+      "default": {
         "status": "reserved",
         "reservationId": "res-0001"
       }

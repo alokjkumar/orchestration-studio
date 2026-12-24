@@ -5,6 +5,10 @@
  */
 import {
   CheckpointSchema,
+  checkFieldValue,
+  checkMock,
+  findResponseField,
+  joinPath,
   DEFAULT_MAX_STEPS,
   DeliveredEventSchema,
   ScenarioRunSchema,
@@ -494,9 +498,7 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
   for (const key of Object.keys(system.input)) {
     if (!Object.hasOwn(cp.run.input, key)) add(`run.input.${key}`, `the resolved input has no value for "${key}"`);
   }
-  for (const op of Object.keys(cp.run.mocks)) {
-    if (!system.operations.some((o) => o.id === op)) add(`run.mocks.${op}`, `unknown operation "${op}"`);
-  }
+  for (const issue of checkScenarioMocks(system, cp.run.mocks)) add(`run.${issue.path}`, issue.message);
 
   // Invocation counters and latest responses must match the service calls in the trace.
   const calls = new Map<string, Extract<TraceEntry, { nodeType: "service" }>[]>();
@@ -633,6 +635,16 @@ function executeService(node: NodeOfType<"service">, ctx: Context) {
   // Resolve the request first: a request that cannot be resolved is a definition error,
   // and it neither counts as a call nor consumes a mocked response.
   const request = node.request ? resolveRequest(node.request, ctx) : undefined;
+  for (const [field, operand] of Object.entries(request ?? {})) {
+    const spec = operation.request?.[field];
+    const problem = spec ? checkFieldValue(spec, operand.value) : null;
+    if (problem) {
+      throw new RunError(
+        "CONTRACT_VIOLATION",
+        `Request field "${field}" of "${operation.id}" (${describeOperand(operand)}) breaks the operation's contract: ${problem}.`,
+      );
+    }
+  }
 
   const invocation = (ctx.invocations.get(operation.id) ?? 0) + 1;
   const mock = Object.hasOwn(ctx.mocks, operation.id) ? ctx.mocks[operation.id]! : undefined;
@@ -640,7 +652,7 @@ function executeService(node: NodeOfType<"service">, ctx: Context) {
   let responseSource: "default" | "scenario" | "sequence";
   let sequenceLength: number | undefined;
   if (mock === undefined) {
-    selected = operation.response as JsonObject;
+    selected = operation.default as JsonObject;
     responseSource = "default";
   } else if (Array.isArray(mock)) {
     // Never repeat the last entry or fall back to the default: running out is a gap in
@@ -702,12 +714,29 @@ function resolveOperand(source: ValueSource | { value: Primitive[] }, ctx: Conte
 function resolveReference(ref: string, ctx: Context): Primitive {
   const found = lookupReference(ref, ctx);
   if (!found.exists) {
-    throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: "${found.missingSegment}" does not exist.`);
+    throw new RunError("INVALID_REFERENCE", `Reference "${ref}" could not be resolved: ${describeMissing(ref, found.missingSegment, ctx)}`);
   }
   if (found.value !== null && typeof found.value === "object") {
     throw new RunError("TYPE_MISMATCH", `Reference "${ref}" resolved to an object or array, not a primitive value.`);
   }
   return found.value as Primitive;
+}
+
+/** Why a reference found nothing: for a response field, in terms of the contract. */
+function describeMissing(ref: string, missingSegment: string, ctx: Context): string {
+  const [scope, operationId, field] = ref.split(".");
+  if (scope === "responses" && field !== undefined) {
+    const operation = ctx.system.operations.find((o) => o.id === operationId);
+    const declared = operation ? findResponseField(operation, field) : undefined;
+    const status = ctx.responses.get(operationId!)?.status;
+    if (declared && declared.statuses !== "all" && !declared.statuses.includes(String(status))) {
+      return `"${field}" is only part of a "${operationId}" response with status ${declared.statuses.map((s) => `"${s}"`).join(" or ")}, and the latest response has status ${JSON.stringify(status)}. Route on the status before reading it.`;
+    }
+    if (declared?.spec.optional) {
+      return `the optional field "${field}" is absent from the latest "${operationId}" response. Check for it first (a "missing" match case, or hasType "missing").`;
+    }
+  }
+  return `"${missingSegment}" does not exist.`;
 }
 
 /**
@@ -844,11 +873,7 @@ function parseScenario(
   const parsed = ScenarioRunSchema.safeParse(raw);
   const issues: ValidationIssue[] = [...unsafe, ...(parsed.success ? [] : formatZodIssues(parsed.error))];
 
-  if (parsed.success) {
-    for (const op of Object.keys(parsed.data.mocks)) {
-      if (!system.operations.some((o) => o.id === op)) issues.push({ path: `mocks.${op}`, message: `unknown operation "${op}"` });
-    }
-  }
+  if (parsed.success) issues.push(...checkScenarioMocks(system, parsed.data.mocks));
   if (issues.length > 0 || !parsed.success) {
     return { ok: false, error: { code: "INVALID_SCENARIO", message: "The scenario is invalid.", issues } };
   }
@@ -858,6 +883,20 @@ function parseScenario(
     mocks: structuredClone(parsed.data.mocks) as Record<string, MockResponse>,
     events: structuredClone(parsed.data.events),
   };
+}
+
+/** Every mock must name a declared operation and satisfy its contract. */
+function checkScenarioMocks(system: SystemDefinition, mocks: Record<string, unknown>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const [op, mock] of Object.entries(mocks)) {
+    const operation = system.operations.find((o) => o.id === op);
+    if (!operation) {
+      issues.push({ path: `mocks.${op}`, message: `unknown operation "${op}"` });
+      continue;
+    }
+    for (const issue of checkMock(operation, mock)) issues.push({ path: joinPath(`mocks.${op}`, issue.path), message: issue.message });
+  }
+  return issues;
 }
 
 function resolveInput(system: SystemDefinition, raw: Record<string, unknown>): Resolved<{ value: ResolvedInput }> {

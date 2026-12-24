@@ -8,6 +8,7 @@ import type {
   ACTION_NAMES,
   DeliveredEventSchema,
   ERROR_CODES,
+  FieldSpecSchema,
   INPUT_TYPES,
   NodeSchema,
   OPERATORS,
@@ -27,6 +28,10 @@ export type NodeType = Node["type"];
 export type NodeOfType<T extends NodeType> = Extract<Node, { type: T }>;
 export type Component = SystemDefinition["components"][number];
 export type Operation = SystemDefinition["operations"][number];
+/** A declared contract or event payload field: a primitive type plus optional constraints. */
+export type FieldSpec = z.output<typeof FieldSpecSchema>;
+/** An operation's response contract: shared fields and optional `status` variants. */
+export type ResponseContract = Operation["response"];
 export type InputField = SystemDefinition["input"][string];
 export type EventDeclaration = SystemDefinition["events"][number];
 export type InputType = (typeof INPUT_TYPES)[number];

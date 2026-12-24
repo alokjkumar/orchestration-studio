@@ -76,7 +76,7 @@ function OperationCard({
   const [openChoice, setOpen] = useState<boolean | null>(null);
   const open = openChoice ?? draft.mode !== "default";
   const component = system.components.findIndex((c) => c.id === operation.component);
-  const defaultResponse = operation.response as JsonObject;
+  const defaultResponse = operation.default as JsonObject;
   const summary = mockSummary(draft);
   const asSequence = () => onChange(toSequence(draft, defaultResponse));
 

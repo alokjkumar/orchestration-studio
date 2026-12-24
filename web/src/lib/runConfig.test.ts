@@ -148,7 +148,7 @@ import { serviceInteractionsRaw } from "./test-fixtures";
 
 describe("response sequences", () => {
   const si = validated(serviceInteractionsRaw());
-  const submitDefault = si.operations.find((o) => o.id === "submit")!.response as any;
+  const submitDefault = si.operations.find((o) => o.id === "submit")!.default as any;
   const seqScenario = (mocks: Record<string, any>) => ({ name: "s", input: {}, mocks, expect: { outcome: { result: "completed" } } }) as ScenarioDefinition;
   const engine = (config: RunConfig) => {
     const r = toEngineScenario(si, config);

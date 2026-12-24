@@ -36,35 +36,40 @@
       "component": "account-service",
       "label": "Get account status",
       "description": "Returns the account's lifecycle status: \"OPEN\", \"CLOSED\", \"IN_CLOSURE\" or \"SEIZED\". Any other value (including \"unavailable\" or \"timeout\" when the service cannot answer) is treated as unknown.",
-      "response": { "status": "OPEN" }
+      "response": { "status": { "OPEN": { "label": "Open" }, "CLOSED": { "label": "Closed" }, "IN_CLOSURE": { "label": "In closure" }, "SEIZED": { "label": "Seized" }, "unavailable": { "label": "Service unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "OPEN" }
     },
     {
       "id": "getBalance",
       "component": "ledger",
       "label": "Get available balance",
       "description": "Returns the available balance in minor units.",
-      "response": { "availableBalance": 10000 }
+      "response": { "fields": { "availableBalance": { "type": "integer", "label": "Available balance (minor units)" } } },
+      "default": { "availableBalance": 10000 }
     },
     {
       "id": "scoreTransaction",
       "component": "fraud-scoring",
       "label": "Score fraud risk",
       "description": "Returns status \"ok\" with riskScore, a number from 0 (lowest risk) to 100 (highest risk), or status \"unavailable\" or \"timeout\" when the service cannot score the transaction.",
-      "response": { "status": "ok", "riskScore": 20 }
+      "response": { "status": { "ok": { "label": "Scored", "fields": { "riskScore": { "type": "number", "label": "Risk score", "min": 0, "max": 100 } } }, "unavailable": { "label": "Service unavailable" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "ok", "riskScore": 20 }
     },
     {
       "id": "screenTransaction",
       "component": "compliance",
       "label": "Screen transaction",
       "description": "Returns status \"passed\", \"failed\" or \"timeout\".",
-      "response": { "status": "passed" }
+      "response": { "status": { "passed": { "label": "Passed" }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "passed" }
     },
     {
       "id": "reserveFunds",
       "component": "ledger",
       "label": "Reserve funds",
       "description": "Returns status \"reserved\" or \"failed\".",
-      "response": { "status": "reserved", "reservationId": "res-0001" }
+      "response": { "status": { "reserved": { "label": "Reserved", "fields": { "reservationId": { "type": "string", "label": "Reservation ID" } } }, "failed": { "label": "Failed" } } },
+      "default": { "status": "reserved", "reservationId": "res-0001" }
     }
   ],
   "input": {

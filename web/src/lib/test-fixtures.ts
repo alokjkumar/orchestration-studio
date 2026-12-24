@@ -73,7 +73,9 @@ export function sameTargetSystem(): any {
     id: "same-target",
     name: "Same target",
     components: [{ id: "svc", label: "Service" }],
-    operations: [{ id: "lookup", component: "svc", label: "Lookup", response: { status: "ok", score: 10 } }],
+    operations: [
+      { id: "lookup", component: "svc", label: "Lookup", response: { status: { ok: { fields: { score: { type: "integer" } } } } }, default: { status: "ok", score: 10 } },
+    ],
     input: {
       n: { type: "integer", label: "N", default: 1 },
       name: { type: "string", label: "Name" },

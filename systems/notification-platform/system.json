@@ -31,21 +31,24 @@
       "component": "preference-service",
       "label": "Get communication preferences",
       "description": "Returns status \"found\", \"not_found\" or \"unavailable\". When found, smsOptIn and emailOptIn are booleans.",
-      "response": { "status": "found", "smsOptIn": true, "emailOptIn": true }
+      "response": { "status": { "found": { "label": "Found", "fields": { "smsOptIn": { "type": "boolean", "label": "Opted into SMS" }, "emailOptIn": { "type": "boolean", "label": "Opted into email" } } }, "not_found": { "label": "Recipient not found" }, "unavailable": { "label": "Service unavailable" } } },
+      "default": { "status": "found", "smsOptIn": true, "emailOptIn": true }
     },
     {
       "id": "sendSms",
       "component": "sms-gateway",
       "label": "Send SMS",
       "description": "Returns status \"delivered\", \"failed\" or \"timeout\".",
-      "response": { "status": "delivered", "messageId": "sms-0001" }
+      "response": { "status": { "delivered": { "label": "Delivered", "fields": { "messageId": { "type": "string", "label": "Message ID" } } }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "delivered", "messageId": "sms-0001" }
     },
     {
       "id": "sendEmail",
       "component": "email-provider",
       "label": "Send email",
       "description": "Returns status \"delivered\", \"failed\" or \"timeout\".",
-      "response": { "status": "delivered", "messageId": "email-0001" }
+      "response": { "status": { "delivered": { "label": "Delivered", "fields": { "messageId": { "type": "string", "label": "Message ID" } } }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
+      "default": { "status": "delivered", "messageId": "email-0001" }
     }
   ],
   "input": {

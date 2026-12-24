@@ -53,20 +53,6 @@
       }
     },
     {
-      "name": "sms-malformed-response-email-fallback",
-      "description": "SMS gateway returns a response with no status; treated as a failed SMS and the platform falls back to email.",
-      "input": { "preferredChannel": "sms" },
-      "mocks": { "sendSms": { "messageId": "sms-0001" } },
-      "expect": {
-        "outcome": { "result": "delivered", "reason": null },
-        "state": { "status": "delivered", "deliveryChannel": "email", "fallbackUsed": true, "fallbackReason": "sms_failed" },
-        "visited": ["check-sms-status-type", "mark-fallback-sms-failed", "send-email"],
-        "notVisited": ["check-sms-delivered", "mark-delivered-sms"],
-        "calls": { "getPreferences": 1, "sendSms": 1, "sendEmail": 1 },
-        "callOrder": ["getPreferences", "sendSms", "sendEmail"]
-      }
-    },
-    {
       "name": "sms-failed-no-email-opt-in",
       "description": "SMS fails and the recipient has not opted into email, so there is no permitted fallback. The request fails and no email is sent.",
       "input": { "preferredChannel": "sms" },
@@ -160,18 +146,6 @@
         "state": { "status": "rejected", "deliveryChannel": null },
         "visited": ["get-preferences", "check-preferences-found", "reject-preferences-unavailable"],
         "notVisited": ["check-sms-opt-in-type", "send-sms", "send-email"],
-        "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
-      }
-    },
-    {
-      "name": "preferences-malformed",
-      "description": "The preference service returns an opt-in that is not a yes/no value. Consent cannot be confirmed, so the request is rejected.",
-      "mocks": { "getPreferences": { "status": "found", "smsOptIn": "yes", "emailOptIn": true } },
-      "expect": {
-        "outcome": { "result": "rejected", "reason": "preferences_unavailable" },
-        "state": { "status": "rejected", "deliveryChannel": null },
-        "visited": ["check-sms-opt-in-type", "reject-preferences-unavailable"],
-        "notVisited": ["route-preferred-channel", "send-sms", "send-email"],
         "calls": { "getPreferences": 1, "sendSms": 0, "sendEmail": 0 }
       }
     },

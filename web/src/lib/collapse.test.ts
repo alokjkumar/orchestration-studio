@@ -123,7 +123,8 @@ describe("presentOverlay (execution at both levels)", () => {
   });
 
   it("maps an engine error inside a subprocess onto the subprocess", () => {
-    const overlay = mapExecution(simulate(raw, { mocks: { getBalance: { availableBalance: "lots" } } }));
+    // The step limit runs out inside "Confirm funds" (steps: trigger, 2 checks, get-balance, record-balance).
+    const overlay = mapExecution(simulate(raw, {}, { maxSteps: 5 }));
     expect(overlay.errorNodeId).not.toBeNull();
     const p = presentOverlay(overlay, collapsedAll);
     expect(p.errorNodeId).toBe("funds");

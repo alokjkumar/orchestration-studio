@@ -50,7 +50,7 @@ export function minimalSystem(): any {
     id: "minimal",
     name: "Minimal",
     components: [{ id: "svc", label: "Service" }],
-    operations: [{ id: "lookup", component: "svc", label: "Lookup", response: { value: 1 } }],
+    operations: [{ id: "lookup", component: "svc", label: "Lookup", response: { fields: { value: { type: "integer" } } }, default: { value: 1 } }],
     input: { n: { type: "integer", label: "N", default: 1 } },
     initialState: { counter: 0 },
     nodes: [

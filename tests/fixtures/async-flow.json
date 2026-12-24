@@ -8,7 +8,12 @@
     { "id": "submit-service", "label": "Submit Service" }
   ],
   "operations": [
-    { "id": "submit", "component": "submit-service", "label": "Submit", "response": { "status": "accepted", "ref": "R-1" } }
+    {
+      "id": "submit", "component": "submit-service", "label": "Submit",
+      "request": { "subjectId": { "type": "string" }, "round": { "type": "integer", "min": 0 } },
+      "response": { "status": { "accepted": { "fields": { "ref": { "type": "string" } } } } },
+      "default": { "status": "accepted", "ref": "R-1" }
+    }
   ],
   "input": {
     "subjectId": { "type": "string", "label": "Subject ID", "default": "S-1" }

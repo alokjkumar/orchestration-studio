@@ -31,7 +31,7 @@ describe("mapExecution", () => {
 
   it("marks the node where an engine error occurred", () => {
     const broken = referenceRaw();
-    broken.nodes.find((n: any) => n.id === "record-balance").set.availableBalance = { ref: "responses.getBalance.missing" };
+    broken.nodes.find((n: any) => n.id === "record-balance").set.availableBalance = { ref: "responses.reserveFunds.reservationId" }; // not called yet
     const result = simulate(broken, {});
     const overlay = mapExecution(result);
     expect(result.status).toBe("error");
