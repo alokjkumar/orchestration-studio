@@ -6,8 +6,9 @@
  * This file only re-exports. It adds no behaviour.
  */
 export {
-  ACTIONS,
-  ACTION_NAMES,
+  FUNCTIONS,
+  FUNCTION_NAMES,
+  MAX_VALUE_DEPTH,
   DEFAULT_MAX_STEPS,
   ERROR_CODES,
   INPUT_TYPES,

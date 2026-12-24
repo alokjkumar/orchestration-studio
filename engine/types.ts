@@ -5,7 +5,7 @@
  */
 import type { z } from "zod";
 import type {
-  ACTION_NAMES,
+  FUNCTION_NAMES,
   DeliveredEventSchema,
   ERROR_CODES,
   FieldSpecSchema,
@@ -36,9 +36,14 @@ export type InputField = SystemDefinition["input"][string];
 export type EventDeclaration = SystemDefinition["events"][number];
 export type InputType = (typeof INPUT_TYPES)[number];
 export type Operator = (typeof OPERATORS)[number];
-export type ActionName = (typeof ACTION_NAMES)[number];
+export type FunctionName = (typeof FUNCTION_NAMES)[number];
 export type Primitive = z.output<typeof PrimitiveSchema>;
-export type ValueSource = { ref: string } | { value: Primitive };
+/**
+ * A value: a reference, a literal, or a computation over two values (e.g.
+ * { "subtract": [{ "ref": "state.balance" }, { "ref": "input.amount" }] }).
+ */
+export type ValueSource = { ref: string } | { value: Primitive } | ComputedValue;
+export type ComputedValue = { [F in FunctionName]: { [K in F]: [ValueSource, ValueSource] } }[FunctionName];
 /** One comparison: { left, op, right }. For "in", right is a literal list. */
 export interface Comparison {
   left: ValueSource;
@@ -151,6 +156,9 @@ export type EvaluatedCondition =
 export interface Operand {
   ref?: string;
   value: Primitive | Primitive[];
+  /** Only for a computed value: the function and its resolved arguments. */
+  fn?: FunctionName;
+  args?: Operand[];
   /**
    * Only on the left operand of a "hasType" decision: the actual type of the
    * referenced field. When it is "missing", "object" or "array", `value` is null.
@@ -212,8 +220,8 @@ export type TraceEntry =
       rules: Array<{ index: number; condition: EvaluatedCondition; result: boolean }>;
       matched: number | "otherwise";
     })
-  | (TraceEntryBase & { nodeType: "action"; action: ActionName; args: Operand[]; result: number; assignTo: string })
-  | (TraceEntryBase & { nodeType: "stateUpdate" })
+  /** The value resolved for each key written (state changes are in stateChanges). */
+  | (TraceEntryBase & { nodeType: "stateUpdate"; values: Record<string, Operand> })
   /**
    * A wait node's VISIT: the run reached the node and suspended. transition is null.
    * This is the only entry that counts as an execution of the wait node.
@@ -225,7 +233,8 @@ export type TraceEntry =
    * transition, but it is not a second execution of the wait node (see isNodeVisit()).
    */
   | (TraceEntryBase & { nodeType: "resume"; lifecycle: true; event: EventRef; payload: JsonObject; suspendedAtStep: number })
-  | (TraceEntryBase & { nodeType: "outcome"; result: string; reason: string | null });
+  /** `values`: what the outcome's `set` wrote, if it has one. */
+  | (TraceEntryBase & { nodeType: "outcome"; result: string; reason: string | null; values?: Record<string, Operand> });
 
 export interface EventRef {
   id: string;

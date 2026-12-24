@@ -6,6 +6,8 @@
 import {
   CheckpointSchema,
   checkFieldValue,
+  computedArgs,
+  computedFunction,
   decisionForm,
   matchDomain,
   checkMock,
@@ -21,7 +23,8 @@ import {
   validateSystem,
 } from "./schema";
 import type {
-  ActionName,
+  FunctionName,
+  ComputedValue,
   Checkpoint,
   ComponentRef,
   Condition,
@@ -54,10 +57,10 @@ import type {
 } from "./types";
 
 // ---------------------------------------------------------------------------
-// Supported actions. Arity is declared (and validated) in schema.ts.
+// Functions for computed values. Arity is declared (and validated) in schema.ts.
 // ---------------------------------------------------------------------------
 
-const ACTION_IMPLEMENTATIONS: Record<ActionName, (args: number[]) => number> = {
+const FUNCTION_IMPLEMENTATIONS: Record<FunctionName, (args: number[]) => number> = {
   add: ([a, b]) => a! + b!,
   subtract: ([a, b]) => a! - b!,
 };
@@ -617,51 +620,9 @@ function executeNode(node: Node, ctx: Context, step: number, attempt: number): T
     case "decision":
       return { ...common, ...executeDecision(node, ctx), stateChanges: [] };
 
-    case "action": {
-      const args = node.args.map((source) => resolveOperand(source, ctx));
-      const numbers = args.map((arg, i) => {
-        if (!Number.isSafeInteger(arg.value)) {
-          throw new RunError(
-            "TYPE_MISMATCH",
-            `Action "${node.action}" argument ${i + 1} (${describeOperand(arg)}) must be a safe integer.`,
-          );
-        }
-        return arg.value as number;
-      });
-      const result = ACTION_IMPLEMENTATIONS[node.action](numbers);
-      if (!Number.isSafeInteger(result)) {
-        throw new RunError(
-          "UNSAFE_ARITHMETIC",
-          `Action "${node.action}" produced ${result}, which is outside the safe integer range.`,
-        );
-      }
-      const stateChanges = writeState(ctx, { [node.assignTo]: result });
-      return {
-        ...common,
-        nodeType: "action",
-        action: node.action,
-        args,
-        result,
-        assignTo: node.assignTo,
-        stateChanges,
-        transition: { via: "next", to: node.next },
-      };
-    }
-
     case "stateUpdate": {
-      // Resolve everything before writing so a failure leaves state untouched.
-      const values: State = {};
-      for (const [key, source] of Object.entries(node.set)) {
-        const { value } = resolveOperand(source, ctx);
-        if (Array.isArray(value)) throw new RunError("TYPE_MISMATCH", `Cannot assign an array to state key "${key}".`);
-        values[key] = value;
-      }
-      return {
-        ...common,
-        nodeType: "stateUpdate",
-        stateChanges: writeState(ctx, values),
-        transition: { via: "next", to: node.next },
-      };
+      const { values, stateChanges } = applySet(node.set, ctx);
+      return { ...common, nodeType: "stateUpdate", values, stateChanges, transition: { via: "next", to: node.next } };
     }
 
     case "wait": {
@@ -680,9 +641,24 @@ function executeNode(node: Node, ctx: Context, step: number, attempt: number): T
         }
         reason = operand.value;
       }
-      return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
+      if (!node.set) return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
+      const { values, stateChanges } = applySet(node.set, ctx);
+      return { ...common, nodeType: "outcome", result: node.result, reason, values, stateChanges, transition: null };
     }
   }
+}
+
+/** Resolve every value of a `set` first, then write them: a failure leaves state untouched. */
+function applySet(set: Record<string, ValueSource>, ctx: Context): { values: Record<string, Operand>; stateChanges: StateChange[] } {
+  const values: Record<string, Operand> = {};
+  const written: State = {};
+  for (const [key, source] of Object.entries(set)) {
+    const operand = resolveOperand(source, ctx);
+    if (Array.isArray(operand.value)) throw new RunError("TYPE_MISMATCH", `Cannot assign an array to state key "${key}".`);
+    values[key] = operand;
+    written[key] = operand.value;
+  }
+  return { values, stateChanges: writeState(ctx, written) };
 }
 
 function executeDecision(node: NodeOfType<"decision">, ctx: Context) {
@@ -862,7 +838,28 @@ function writeState(ctx: Context, values: State): StateChange[] {
 
 function resolveOperand(source: ValueSource | { value: Primitive[] }, ctx: Context): Operand {
   if ("value" in source) return { value: source.value };
-  return { ref: source.ref, value: resolveReference(source.ref, ctx) };
+  if ("ref" in source) return { ref: source.ref, value: resolveReference(source.ref, ctx) };
+  return compute(source, ctx);
+}
+
+/**
+ * A computed value: resolve the arguments left to right, require safe integers, apply
+ * the function, and require a safe integer result. The operand records the whole tree.
+ */
+function compute(source: ComputedValue, ctx: Context): Operand {
+  const fn = computedFunction(source)!;
+  const args = computedArgs(source).map((arg) => resolveOperand(arg, ctx));
+  const numbers = args.map((arg, i) => {
+    if (!Number.isSafeInteger(arg.value)) {
+      throw new RunError("TYPE_MISMATCH", `"${fn}" argument ${i + 1} (${describeOperand(arg)}) must be a safe integer.`);
+    }
+    return arg.value as number;
+  });
+  const value = FUNCTION_IMPLEMENTATIONS[fn](numbers);
+  if (!Number.isSafeInteger(value)) {
+    throw new RunError("UNSAFE_ARITHMETIC", `"${fn}" of ${numbers.join(" and ")} is ${value}, which is outside the safe integer range.`);
+  }
+  return { fn, args, value };
 }
 
 /** Resolve "<scope>.<path>" to a primitive, following own properties only. */
@@ -901,7 +898,10 @@ function describeMissing(ref: string, missingSegment: string, ctx: Context): str
  * because that is a definition mistake, not data.
  */
 function resolveTypedOperand(source: ValueSource, ctx: Context): Operand & { type: ResolvedType } {
-  if ("value" in source) return { value: source.value, type: typeOf(source.value) }; // rejected by validation
+  if (!("ref" in source)) {
+    const operand = resolveOperand(source, ctx); // rejected by validation
+    return { ...operand, type: typeOf(operand.value as JsonValue) };
+  }
   const found = lookupReference(source.ref, ctx);
   if (!found.exists) return { ref: source.ref, value: null, type: "missing" };
   const type = typeOf(found.value);

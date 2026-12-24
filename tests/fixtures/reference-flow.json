@@ -240,19 +240,12 @@
     },
     {
       "id": "calculate-remaining-balance",
-      "type": "action",
+      "type": "stateUpdate",
       "label": "Calculate remaining balance",
       "component": "transaction-service",
-      "action": "subtract",
-      "args": [
-        {
-          "ref": "state.availableBalance"
-        },
-        {
-          "ref": "input.amount"
-        }
-      ],
-      "assignTo": "availableBalance",
+      "set": {
+        "availableBalance": { "subtract": [{ "ref": "state.availableBalance" }, { "ref": "input.amount" }] }
+      },
       "next": "mark-accepted"
     },
     {

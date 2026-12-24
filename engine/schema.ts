@@ -10,7 +10,9 @@
 import { z } from "zod";
 import type {
   Comparison,
+  ComputedValue,
   Condition,
+  FunctionName,
   Node,
   NodeExit,
   NodeOfType,
@@ -26,7 +28,7 @@ import type {
 // Supported vocabulary. Extending the engine starts here.
 // ---------------------------------------------------------------------------
 
-export const NODE_TYPES = ["trigger", "service", "decision", "action", "stateUpdate", "wait", "outcome"] as const;
+export const NODE_TYPES = ["trigger", "service", "decision", "stateUpdate", "wait", "outcome"] as const;
 export const OPERATORS = ["eq", "neq", "gt", "gte", "lt", "lte", "in", "hasType"] as const;
 /**
  * Type names accepted on the right of "hasType". "missing" means the referenced
@@ -36,12 +38,17 @@ export const VALUE_TYPES = ["number", "string", "boolean", "null", "missing"] as
 export const INPUT_TYPES = ["string", "integer", "number", "boolean"] as const;
 export const REFERENCE_SCOPES = ["input", "state", "responses", "events"] as const;
 
-/** Supported actions and their arity. Implementations live in simulator.ts. */
-export const ACTIONS = {
+/**
+ * Functions a computed value can apply, and their arity: { "<fn>": [<value>, <value>] }.
+ * Implementations live in simulator.ts.
+ */
+export const FUNCTIONS = {
   add: { arity: 2, description: "Sum of two safe integers." },
   subtract: { arity: 2, description: "First safe integer minus the second." },
 } as const;
-export const ACTION_NAMES = Object.keys(ACTIONS) as [keyof typeof ACTIONS, ...(keyof typeof ACTIONS)[]];
+export const FUNCTION_NAMES = Object.keys(FUNCTIONS) as [keyof typeof FUNCTIONS, ...(keyof typeof FUNCTIONS)[]];
+/** At most this many levels of computation in one value ({ "add": [{ "subtract": [...] }, ...] } is 2). */
+export const MAX_VALUE_DEPTH = 3;
 
 export const ERROR_CODES = [
   "INVALID_DEFINITION",
@@ -85,12 +92,47 @@ const ReferenceSchema = z.string().superRefine((ref, ctx) => {
 });
 
 const RefSource = z.strictObject({ ref: ReferenceSchema });
-const LiteralSource = z.strictObject({ value: PrimitiveSchema });
-const ListLiteralSource = z.strictObject({ value: z.array(PrimitiveSchema).min(1, "must not be empty") });
 
-const ValueSourceSchema = z.union([RefSource, LiteralSource], {
-  error: () => 'must be { "ref": "<scope>.<path>" } or { "value": <string | number | boolean | null> }',
-});
+const VALUE_FORMS = `a value is { "ref": "<scope>.<path>" }, { "value": <string | number | boolean | null> } or a computation ${FUNCTION_NAMES.map((f) => `{ "${f}": [<value>, <value>] }`).join(" / ")}`;
+
+/**
+ * A value: a reference, a literal, or a computation. One object with optional keys,
+ * checked for exactly one form, so that a mistake inside a computation is reported at
+ * its own location. With `list`, a literal may also be a non-empty list (the right side
+ * of "in"; the comparison checks which operators accept it).
+ */
+function valueSourceSchema(list: boolean): z.ZodType<ValueSource> {
+  const self: z.ZodType<ValueSource> = z.lazy(() => {
+    const args = z.array(ValueSourceSchema);
+    return z
+      .looseObject({
+        ref: ReferenceSchema.optional(),
+        value: (list ? z.union([PrimitiveSchema, z.array(PrimitiveSchema).min(1, "must not be empty")]) : PrimitiveSchema).optional(),
+        ...Object.fromEntries(FUNCTION_NAMES.map((f) => [f, args.optional()])),
+      })
+      .superRefine((raw, ctx) => {
+        const keys = Object.keys(raw);
+        const unknown = keys.filter((k) => k !== "ref" && k !== "value" && !Object.hasOwn(FUNCTIONS, k));
+        if (unknown.length > 0) {
+          ctx.addIssue({ code: "custom", message: `unsupported ${unknown.length === 1 ? "function" : "keys"} ${unknown.map((k) => `"${k}"`).join(", ")}; ${VALUE_FORMS}` });
+          return;
+        }
+        if (keys.length !== 1) {
+          ctx.addIssue({ code: "custom", message: keys.length === 0 ? `empty value; ${VALUE_FORMS}` : `mixes ${keys.map((k) => `"${k}"`).join(" and ")}; ${VALUE_FORMS}` });
+          return;
+        }
+        const fn = keys[0] as string;
+        if (Object.hasOwn(FUNCTIONS, fn)) {
+          const { arity } = FUNCTIONS[fn as keyof typeof FUNCTIONS];
+          const given = (raw as Record<string, unknown[]>)[fn]!.length;
+          if (given !== arity) ctx.addIssue({ code: "custom", path: [fn], message: `"${fn}" takes ${arity} values (got ${given})` });
+        }
+      });
+  }) as unknown as z.ZodType<ValueSource>;
+  return self;
+}
+const ValueSourceSchema = valueSourceSchema(false);
+const ComparisonRightSchema = valueSourceSchema(true);
 
 const JsonObjectSchema = z.record(z.string(), z.json());
 
@@ -121,9 +163,7 @@ const ComparisonSchema = z
   .strictObject({
     left: ValueSourceSchema,
     op: z.enum(OPERATORS, { error: (iss) => `unsupported operator ${JSON.stringify(iss.input)}; expected one of: ${OPERATORS.join(", ")}` }),
-    right: z.union([RefSource, LiteralSource, ListLiteralSource], {
-      error: () => 'must be { "ref": "..." }, { "value": <primitive> } or, for "in", { "value": [<primitive>, ...] }',
-    }),
+    right: ComparisonRightSchema,
   })
   .superRefine((condition, ctx) => {
     const rightIsList = "value" in condition.right && Array.isArray(condition.right.value);
@@ -284,17 +324,6 @@ const DecisionNodeSchema = z
     if (rules) need("otherwise", node.otherwise !== undefined);
   });
 
-const ActionNodeSchema = z.strictObject({
-  ...nodeBase,
-  type: z.literal("action"),
-  action: z.enum(ACTION_NAMES, {
-    error: (iss) => `unsupported action ${JSON.stringify(iss.input)}; expected one of: ${ACTION_NAMES.join(", ")}`,
-  }),
-  args: z.array(ValueSourceSchema),
-  assignTo: Identifier,
-  next: Identifier,
-});
-
 const StateUpdateNodeSchema = z.strictObject({
   ...nodeBase,
   type: z.literal("stateUpdate"),
@@ -317,11 +346,16 @@ const OutcomeNodeSchema = z.strictObject({
   type: z.literal("outcome"),
   result: z.string().trim().min(1, "must not be empty"),
   reason: ValueSourceSchema.optional(),
+  /** Optional state written as the run ends: records that belong to the end state. */
+  set: z
+    .record(Identifier, ValueSourceSchema)
+    .refine((set) => Object.keys(set).length > 0, "must assign at least one state key")
+    .optional(),
 });
 
 export const NodeSchema = z.discriminatedUnion(
   "type",
-  [TriggerNodeSchema, ServiceNodeSchema, DecisionNodeSchema, ActionNodeSchema, StateUpdateNodeSchema, WaitNodeSchema, OutcomeNodeSchema],
+  [TriggerNodeSchema, ServiceNodeSchema, DecisionNodeSchema, StateUpdateNodeSchema, WaitNodeSchema, OutcomeNodeSchema],
   {
     error: (issue) => {
       const input = issue.input as { type?: unknown } | undefined;
@@ -754,6 +788,20 @@ function findFormatOneShapes(raw: unknown): ValidationIssue[] {
       }
     });
   }
+  const { nodes } = raw as { nodes?: unknown };
+  if (Array.isArray(nodes)) {
+    nodes.forEach((node, i) => {
+      if (node === null || typeof node !== "object" || (node as { type?: unknown }).type !== "action") return;
+      const { id, action, args, assignTo } = node as { id?: unknown; action?: unknown; args?: unknown; assignTo?: unknown };
+      const fn = typeof action === "string" ? action : "<function>";
+      const key = typeof assignTo === "string" ? assignTo : "<stateKey>";
+      const shownArgs = Array.isArray(args) ? JSON.stringify(args) : "[<value>, <value>]";
+      issues.push({
+        path: typeof id === "string" ? `nodes[${i}] (${id})` : `nodes[${i}]`,
+        message: `the "action" node type was removed in format 2. Use a "stateUpdate" with a computed value: "set": { "${key}": { "${fn}": ${shownArgs} } }, or compute it where it is used. See "Migrating from format 1" in the reference.`,
+      });
+    });
+  }
   return issues;
 }
 
@@ -878,9 +926,39 @@ function conditionDepth(condition: Condition): number {
 function conditionValueSources(condition: Condition, where: string): Array<{ where: string; source: ValueSource }> {
   return conditionComparisons(condition, where).flatMap(({ where: at, comparison }) => {
     const out: Array<{ where: string; source: ValueSource }> = [{ where: `${at}.left`, source: comparison.left }];
-    if ("ref" in comparison.right) out.push({ where: `${at}.right`, source: comparison.right });
+    const right = comparison.right;
+    if (!("value" in right && Array.isArray(right.value))) out.push({ where: `${at}.right`, source: right as ValueSource });
     return out;
   });
+}
+
+/** The function of a computed value, or null for a reference or literal. */
+export function computedFunction(source: ValueSource | { value: Primitive[] }): FunctionName | null {
+  return (FUNCTION_NAMES.find((f) => Object.hasOwn(source, f)) as FunctionName | undefined) ?? null;
+}
+
+/** The arguments of a computed value. */
+export function computedArgs(source: ComputedValue): [ValueSource, ValueSource] {
+  return (source as Record<string, [ValueSource, ValueSource]>)[computedFunction(source)!]!;
+}
+
+/** Levels of computation in a value: 0 for a reference or literal. */
+function valueDepth(source: ValueSource): number {
+  return computedFunction(source) ? 1 + Math.max(...computedArgs(source as ComputedValue).map(valueDepth)) : 0;
+}
+
+/** The references and literals a value is made of, with their locations. */
+function valueLeaves(source: ValueSource, where: string): Array<{ where: string; source: { ref: string } | { value: Primitive } }> {
+  const fn = computedFunction(source);
+  if (!fn) return [{ where, source: source as { ref: string } | { value: Primitive } }];
+  return computedArgs(source as ComputedValue).flatMap((arg, i) => valueLeaves(arg, `${where}.${fn}[${i}]`));
+}
+
+/** A value in words, for messages: the reference, the literal, or "add(a, b)". */
+export function describeSource(source: ValueSource): string {
+  const fn = computedFunction(source);
+  if (fn) return `${fn}(${computedArgs(source as ComputedValue).map(describeSource).join(", ")})`;
+  return "ref" in source ? source.ref : JSON.stringify((source as { value: Primitive }).value);
 }
 
 /** The conditions of a decision node, with their locations. */
@@ -898,12 +976,13 @@ function nodeValueSources(node: Node): Array<{ where: string; source: ValueSourc
         ...(node.match ? [{ where: "match", source: node.match }] : []),
         ...decisionConditions(node).flatMap(({ where, condition }) => conditionValueSources(condition, where)),
       ];
-    case "action":
-      return node.args.map((source, i) => ({ where: `args[${i}]`, source }));
     case "stateUpdate":
       return Object.entries(node.set).map(([key, source]) => ({ where: `set.${key}`, source }));
     case "outcome":
-      return node.reason ? [{ where: "reason", source: node.reason }] : [];
+      return [
+        ...(node.reason ? [{ where: "reason", source: node.reason }] : []),
+        ...Object.entries(node.set ?? {}).map(([key, source]) => ({ where: `set.${key}`, source })),
+      ];
     default:
       return [];
   }
@@ -986,14 +1065,10 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         }
         break;
       }
-      case "action": {
-        const { arity } = ACTIONS[node.action];
-        if (node.args.length !== arity) {
-          add(`${at}.args`, `action "${node.action}" takes ${arity} arguments (got ${node.args.length})`);
-        }
-        checkStateKey(`${at}.assignTo`, node.assignTo);
+      case "outcome":
+        for (const key of Object.keys(node.set ?? {})) checkStateKey(`${at}.set.${key}`, key);
+        if (node.reason && computedFunction(node.reason)) add(`${at}.reason`, "a reason is text: use a literal or a reference, not a computation");
         break;
-      }
       case "stateUpdate":
         for (const key of Object.keys(node.set)) checkStateKey(`${at}.set.${key}`, key);
         break;
@@ -1016,10 +1091,12 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         break;
     }
 
-    for (const { where, source } of nodeValueSources(node)) {
+    for (const { where, source: top } of nodeValueSources(node)) {
+      if (computedFunction(top)) checkComputation(system, top, `${at}.${where}`, add);
+      for (const { where: leafWhere, source } of valueLeaves(top, where)) {
       if (!("ref" in source)) continue;
       const [scope, first, ...rest] = source.ref.split(".") as [string, string, ...string[]];
-      const path = `${at}.${where}`;
+      const path = `${at}.${leafWhere}`;
       if (scope === "input") {
         if (!Object.hasOwn(system.input, first)) add(path, `input field "${first}" is not declared`);
         else if (rest.length > 0) add(path, `input field "${first}" is a primitive and has no nested path`);
@@ -1039,16 +1116,45 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         else if (!Object.hasOwn(event.payload, rest[0]!)) add(path, `event "${first}" has no payload field "${rest[0]}"`);
         else if (rest.length > 1) add(path, `payload field "${rest[0]}" is a primitive and has no nested path`);
       }
+      }
     }
   });
 
   return errors;
 }
 
+/**
+ * A computation must stay within MAX_VALUE_DEPTH levels, and its arguments must be
+ * integers: literals are checked here, references whose type is known too (a "number"
+ * field may still hold an integer, so it is checked when the run computes it).
+ */
+function checkComputation(system: SystemDefinition, source: ValueSource, path: string, add: (path: string, message: string) => void): void {
+  if (valueDepth(source) > MAX_VALUE_DEPTH) {
+    add(path, `nests computations more than ${MAX_VALUE_DEPTH} levels deep; compute part of it in an earlier stateUpdate`);
+    return;
+  }
+  const walk = (value: ValueSource, at: string) => {
+    const fn = computedFunction(value);
+    if (!fn) return;
+    computedArgs(value as ComputedValue).forEach((arg, i) => {
+      const argAt = `${at}.${fn}[${i}]`;
+      if (computedFunction(arg)) return walk(arg, argAt);
+      if ("value" in arg) {
+        if (!Number.isSafeInteger(arg.value)) add(argAt, `"${fn}" needs safe integers; got ${JSON.stringify(arg.value)}`);
+        return;
+      }
+      const known = staticTypeOf(system, arg);
+      if (known && (known.type === "string" || known.type === "boolean")) add(argAt, `"${fn}" needs integers, but "${(arg as { ref: string }).ref}" is a ${known.type}`);
+    });
+  };
+  walk(source, path);
+}
+
 /** The value type a value source is known to have before the run, or null if only the run can tell. */
 function staticTypeOf(system: SystemDefinition, source: ValueSource): { type: (typeof INPUT_TYPES)[number]; spec?: FieldSpec } | null {
+  if (computedFunction(source)) return { type: "integer" };
   if (!("ref" in source)) {
-    const v = source.value;
+    const v = (source as { value: Primitive }).value;
     if (typeof v === "string") return { type: "string" };
     if (typeof v === "boolean") return { type: "boolean" };
     if (Number.isSafeInteger(v)) return { type: "integer" };
@@ -1106,7 +1212,7 @@ function checkRequestContract(
     }
     const known = staticTypeOf(system, source);
     if (known && !typeFits(known.type, spec.type) && !(known.type === "number" && spec.type === "integer")) {
-      add(where, `"${source.ref}" is ${known.type === "integer" ? "an" : "a"} ${known.type}, but "${op.id}" expects ${spec.type === "integer" ? "an" : "a"} ${spec.type}`);
+      add(where, `"${describeSource(source)}" is ${known.type === "integer" ? "an" : "a"} ${known.type}, but "${op.id}" expects ${spec.type === "integer" ? "an" : "a"} ${spec.type}`);
     }
   }
   for (const field of Object.keys(request)) {

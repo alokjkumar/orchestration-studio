@@ -5,13 +5,12 @@ export const NODE_TYPE_META: Record<NodeType, { label: string; glyph: string }> 
   trigger: { label: "Trigger", glyph: "▶" },
   service: { label: "Service call", glyph: "⇄" },
   decision: { label: "Decision", glyph: "◆" },
-  action: { label: "Action", glyph: "ƒ" },
   stateUpdate: { label: "State update", glyph: "≔" },
   wait: { label: "Wait for event", glyph: "⏸" },
   outcome: { label: "Outcome", glyph: "■" },
 };
 
-export const NODE_TYPES_IN_ORDER: NodeType[] = ["trigger", "service", "decision", "action", "stateUpdate", "wait", "outcome"];
+export const NODE_TYPES_IN_ORDER: NodeType[] = ["trigger", "service", "decision", "stateUpdate", "wait", "outcome"];
 
 /** Number of colours in the component palette (see --component-N in styles.css). */
 export const COMPONENT_PALETTE_SIZE = 8;

@@ -70,15 +70,38 @@ describe("malformed system definitions", () => {
     expect(errorsFor(def).join()).toContain('unsupported operator "contains"');
   });
 
-  it("rejects unsupported actions and wrong arity", () => {
+  it("rejects unsupported functions and wrong arity in computed values", () => {
     const def = minimalSystem();
     def.nodes[0].next = "act";
-    def.nodes.push({ id: "act", type: "action", label: "Act", action: "multiply", args: [], assignTo: "counter", next: "check" });
-    expect(errorsFor(def).join()).toContain('unsupported action "multiply"');
+    def.nodes.push({ id: "act", type: "stateUpdate", label: "Act", set: { counter: { multiply: [{ value: 1 }, { value: 2 }] } }, next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4].set.counter: unsupported function "multiply"; a value is { "ref": "<scope>.<path>" }, { "value": <string | number | boolean | null> } or a computation { "add": [<value>, <value>] } / { "subtract": [<value>, <value>] }',
+    ]);
 
-    def.nodes.at(-1).action = "add";
-    def.nodes.at(-1).args = [{ value: 1 }];
-    expect(errorsFor(def).join()).toContain('action "add" takes 2 arguments (got 1)');
+    def.nodes.at(-1).set.counter = { add: [{ value: 1 }] };
+    expect(errorsFor(def)).toContain('nodes[4].set.counter.add: "add" takes 2 values (got 1)');
+    def.nodes.at(-1).set.counter = { add: [{ value: 1 }, { value: 1 }], ref: "state.counter" };
+    expect(errorsFor(def).join()).toContain('mixes "ref" and "add"');
+  });
+
+  it("checks the arguments of a computation where their type is known", () => {
+    const def = minimalSystem();
+    def.input.name = { type: "string", label: "Name" };
+    def.nodes[0].next = "act";
+    def.nodes.push({ id: "act", type: "stateUpdate", label: "Act", set: { counter: { add: [{ ref: "input.name" }, { value: "1" }] } }, next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4] (act).set.counter.add[0]: "add" needs integers, but "input.name" is a string',
+      'nodes[4] (act).set.counter.add[1]: "add" needs safe integers; got "1"',
+    ]);
+  });
+
+  it("explains how to migrate a format-1 action node", () => {
+    const def = minimalSystem();
+    def.nodes[0].next = "act";
+    def.nodes.push({ id: "act", type: "action", label: "Act", action: "subtract", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "check" });
+    expect(errorsFor(def)).toEqual([
+      'nodes[4] (act): the "action" node type was removed in format 2. Use a "stateUpdate" with a computed value: "set": { "counter": { "subtract": [{"ref":"state.counter"},{"value":1}] } }, or compute it where it is used. See "Migrating from format 1" in the reference.',
+    ]);
   });
 
   it("rejects unknown keys (typos) on nodes", () => {

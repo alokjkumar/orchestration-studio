@@ -54,8 +54,8 @@
       "onTrue": "count-round", "onFalse": "check-approved"
     },
     {
-      "id": "count-round", "type": "action", "label": "Count round", "component": "orchestrator",
-      "action": "add", "args": [{ "ref": "state.rounds" }, { "value": 1 }], "assignTo": "rounds", "next": "check-rounds"
+      "id": "count-round", "type": "stateUpdate", "label": "Count round", "component": "orchestrator",
+      "set": { "rounds": { "add": [{ "ref": "state.rounds" }, { "value": 1 }] } }, "next": "check-rounds"
     },
     {
       "id": "check-rounds", "type": "decision", "label": "Rounds left?", "component": "orchestrator",

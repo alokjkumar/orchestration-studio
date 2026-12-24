@@ -30,11 +30,9 @@ describe("step limit", () => {
       { id: "start", type: "trigger", label: "Start", next: "increment" },
       {
         id: "increment",
-        type: "action",
+        type: "stateUpdate",
         label: "Increment",
-        action: "add",
-        args: [{ ref: "state.counter" }, { value: 1 }],
-        assignTo: "counter",
+        set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } },
         next: "loop",
       },
       {
@@ -266,36 +264,77 @@ describe("references at runtime", () => {
   });
 });
 
-describe("arithmetic", () => {
-  function arithmeticSystem(action: string, a: unknown, b: unknown) {
+describe("computed values", () => {
+  /** A stateUpdate "calc" that writes `value` to state.counter; extra keys go to an outcome set. */
+  function computedSystem(value: unknown, extraState: Record<string, unknown> = {}) {
     const def = minimalSystem();
+    def.initialState = { ...def.initialState, ...extraState };
     def.nodes[0].next = "calc";
-    def.nodes.push({
-      id: "calc",
-      type: "action",
-      label: "Calc",
-      action,
-      args: [{ value: a }, { value: b }],
-      assignTo: "counter",
-      next: "check",
-    });
+    def.nodes.push({ id: "calc", type: "stateUpdate", label: "Calc", set: { counter: value }, next: "check" });
     return def;
   }
+  const add = (a: unknown, b: unknown) => ({ add: [a, b] });
+  const subtract = (a: unknown, b: unknown) => ({ subtract: [a, b] });
 
   it("computes add and subtract on safe integers", () => {
-    expect(simulate(arithmeticSystem("add", 2, 3), {}).finalState).toEqual({ counter: 5 });
-    expect(simulate(arithmeticSystem("subtract", 2, 3), {}).finalState).toEqual({ counter: -1 });
+    expect(simulate(computedSystem(add({ value: 2 }, { value: 3 })), {}).finalState).toEqual({ counter: 5 });
+    expect(simulate(computedSystem(subtract({ value: 2 }, { value: 3 })), {}).finalState).toEqual({ counter: -1 });
+  });
+
+  it("nests computations and records the whole tree in the trace", () => {
+    // counter = (counter + 10) − 4, with counter 0.
+    const def = computedSystem(subtract(add({ ref: "state.counter" }, { value: 10 }), { value: 4 }));
+    const result = simulate(def, {});
+    expect(result.finalState).toEqual({ counter: 6 });
+    expect(result.trace.find((e) => e.nodeId === "calc")).toMatchObject({
+      nodeType: "stateUpdate",
+      values: {
+        counter: {
+          fn: "subtract",
+          value: 6,
+          args: [{ fn: "add", value: 10, args: [{ ref: "state.counter", value: 0 }, { value: 10 }] }, { value: 4 }],
+        },
+      },
+      stateChanges: [{ key: "counter", before: 0, after: 6 }],
+    });
+  });
+
+  it("can be used in conditions", () => {
+    const def = minimalSystem();
+    def.nodes[1].condition = { left: add({ ref: "input.n" }, { value: 1 }), op: "eq", right: { value: 2 } };
+    const result = simulate(def, {});
+    expect(result.status === "completed" && result.outcome.result).toBe("yes");
   });
 
   it("rejects unsafe arithmetic results without changing state", () => {
-    const result = simulate(arithmeticSystem("add", Number.MAX_SAFE_INTEGER, 1), {});
-    expectError(result, "UNSAFE_ARITHMETIC");
-    expect(result.finalState).toEqual({ counter: 0 });
+    const result = simulate(computedSystem(add({ ref: "state.counter" }, { ref: "state.big" }), { big: Number.MAX_SAFE_INTEGER - 0 }), {});
+    // counter 0 + MAX is safe; MAX + 1 is not.
+    expect(result.status).toBe("completed");
+    const unsafe = simulate(computedSystem(add({ ref: "state.big" }, { value: 1 }), { big: Number.MAX_SAFE_INTEGER }), {});
+    expectError(unsafe, "UNSAFE_ARITHMETIC");
+    expect(unsafe.finalState).toEqual({ counter: 0, big: Number.MAX_SAFE_INTEGER });
   });
 
-  it("rejects non-integer operands", () => {
-    expectError(simulate(arithmeticSystem("add", 1.5, 1), {}), "TYPE_MISMATCH");
-    expectError(simulate(arithmeticSystem("add", "1", 1), {}), "TYPE_MISMATCH");
+  it("rejects non-integer operands at run time when only the run can tell", () => {
+    expectError(simulate(computedSystem(add({ ref: "state.x" }, { value: 1 }), { x: 1.5 }), {}), "TYPE_MISMATCH");
+    expectError(simulate(computedSystem(add({ ref: "state.x" }, { value: 1 }), { x: "1" }), {}), "TYPE_MISMATCH");
+  });
+
+  it("rejects non-integer literals, wrong arity and deep nesting at validation", () => {
+    expectError(simulate(computedSystem(add({ value: 1.5 }, { value: 1 })), {}), "INVALID_DEFINITION");
+    expectError(simulate(computedSystem({ add: [{ value: 1 }] }), {}), "INVALID_DEFINITION");
+    const deep = add(add(add(add({ value: 1 }, { value: 1 }), { value: 1 }), { value: 1 }), { value: 1 });
+    expectError(simulate(computedSystem(deep), {}), "INVALID_DEFINITION");
+  });
+
+  it("writes an outcome's set as the run ends", () => {
+    const def = minimalSystem();
+    const yes = def.nodes.find((n: any) => n.id === "yes");
+    yes.set = { counter: add({ ref: "state.counter" }, { ref: "input.n" }) };
+    const result = simulate(def, {});
+    expect(result.finalState).toEqual({ counter: 1 });
+    expect(result.trace.at(-1)).toMatchObject({ nodeType: "outcome", values: { counter: { fn: "add", value: 1 } }, stateChanges: [{ key: "counter", before: 0, after: 1 }] });
+    expect(result.stateChanges.at(-1)).toMatchObject({ nodeId: "yes", key: "counter", after: 1 });
   });
 });
 
@@ -410,12 +449,19 @@ describe("execution trace content", () => {
     });
   });
 
-  it("records actions and state changes", () => {
+  it("records computed values and state changes", () => {
     expect(byId("calculate-remaining-balance")).toMatchObject({
-      nodeType: "action",
-      action: "subtract",
-      args: [{ value: 10000 }, { value: 2500 }],
-      result: 7500,
+      nodeType: "stateUpdate",
+      values: {
+        availableBalance: {
+          fn: "subtract",
+          args: [
+            { ref: "state.availableBalance", value: 10000 },
+            { ref: "input.amount", value: 2500 },
+          ],
+          value: 7500,
+        },
+      },
       stateChanges: [{ key: "availableBalance", before: 10000, after: 7500 }],
     });
     expect(success.stateChanges.map((c) => `${c.nodeId}:${c.key}`)).toEqual([

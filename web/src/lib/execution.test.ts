@@ -48,7 +48,7 @@ describe("mapExecution", () => {
       initialState: { counter: 0 },
       nodes: [
         { id: "start", type: "trigger", label: "Start", next: "inc" },
-        { id: "inc", type: "action", label: "Inc", action: "add", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "more" },
+        { id: "inc", type: "stateUpdate", label: "Inc", set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } }, next: "more" },
         { id: "more", type: "decision", label: "More?", condition: { left: { ref: "state.counter" }, op: "lt", right: { value: 3 } }, onTrue: "inc", onFalse: "end" },
         { id: "end", type: "outcome", label: "End", result: "done" },
       ],

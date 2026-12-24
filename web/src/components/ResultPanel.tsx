@@ -1,5 +1,5 @@
 import { isNodeVisit } from "../../../engine/simulator";
-import type { EvaluatedCondition, ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry, Transition } from "../../../engine/types";
+import type { EvaluatedCondition, Operand, ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry, Transition } from "../../../engine/types";
 import type { Problem } from "../lib/discovery";
 import type { DraftProblem } from "../lib/runConfig";
 import { describeResponseSource, operationCallCounts } from "../lib/execution";
@@ -260,11 +260,14 @@ export function TraceDetail({
           ▶ received <strong>{entry.event.label}</strong> (suspended at step {entry.suspendedAtStep}) <code>{JSON.stringify(entry.payload)}</code>
         </span>
       )}
-      {entry.nodeType === "action" && (
-        <span className="trace__detail mono">
-          {entry.assignTo} = {entry.action}({entry.args.map(formatOperand).join(", ")}) = <strong>{entry.result}</strong>
-        </span>
-      )}
+      {(entry.nodeType === "stateUpdate" || entry.nodeType === "outcome") &&
+        Object.entries(entry.values ?? {})
+          .filter(([, operand]) => operand.fn)
+          .map(([key, operand]) => (
+            <span key={`computed-${key}`} className="trace__detail mono">
+              {key} = {describeOperandTree(operand)} = <strong>{formatValue(operand.value)}</strong>
+            </span>
+          ))}
       {entry.nodeType === "outcome" && (
         <span className="trace__detail">
           result <strong>{entry.result}</strong>
@@ -351,6 +354,14 @@ export function EvaluatedConditionView({ condition }: { condition: EvaluatedCond
       <strong>{formatValue(condition.right.value)}</strong>
     </>
   );
+}
+
+/** A computed operand with its resolved arguments: "state.availableBalance (10000) − input.amount (2500)". */
+function describeOperandTree(operand: Operand, nested = false): string {
+  if (!operand.fn || !operand.args) return operand.ref ? `${operand.ref} (${formatValue(operand.value)})` : formatValue(operand.value);
+  const [a, b] = operand.args;
+  const text = `${describeOperandTree(a!, true)} ${operand.fn === "add" ? "+" : "−"} ${describeOperandTree(b!, true)}`;
+  return nested ? `(${text})` : text;
 }
 
 function formatOperand(operand: { value: unknown; type?: string }): string {
@@ -446,13 +457,6 @@ export function NodeInspector({
               {node.otherwise?.to}
             </Row>
           </>
-        )}
-        {node.type === "action" && (
-          <Row k="Computes">
-            <code>
-              {node.assignTo} = {node.action}({node.args.map(describeValue).join(", ")})
-            </code>
-          </Row>
         )}
         {node.type === "stateUpdate" &&
           Object.entries(node.set).map(([key, v]) => (

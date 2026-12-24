@@ -3,8 +3,8 @@
  * only: no business logic. Transitions come from the engine (nodeTransitions); this
  * module only attaches each target to its branch name so the UI can label it.
  */
-import { decisionForm, nodeExits } from "../../../engine/schema";
-import type { Condition, Node, NodeType, Primitive, SystemDefinition, Via, ValidationWarning, ValueSource } from "../../../engine/types";
+import { computedArgs, computedFunction, decisionForm, nodeExits } from "../../../engine/schema";
+import type { Condition, FunctionName, Node, NodeType, Primitive, SystemDefinition, Via, ValidationWarning, ValueSource } from "../../../engine/types";
 
 export type { Via };
 
@@ -41,9 +41,9 @@ export interface GraphNode {
   retry?: { maxAttempts: number; on: string[]; text: string };
   /** Decision nodes: the condition in readable form (binary), or "match <ref>" (match). */
   condition?: string;
-  /** Action nodes: e.g. "availableBalance = subtract(state.availableBalance, input.amount)". */
+  /** Computed values a state update or outcome writes, e.g. "availableBalance = state.availableBalance − input.amount". */
   computation?: string;
-  /** State updates and actions: the state keys written. */
+  /** State updates and outcomes with "set": the state keys written. */
   writes?: string[];
   /** Wait nodes: the event awaited. */
   awaits?: { id: string; label: string };
@@ -123,20 +123,24 @@ export function buildGraph(system: SystemDefinition, warnings: ValidationWarning
             return base;
         }
       // eslint-disable-next-line no-fallthrough
-      case "action":
-        return {
-          ...base,
-          computation: `${node.assignTo} = ${node.action}(${node.args.map(describeValue).join(", ")})`,
-          writes: [node.assignTo],
-        };
-      case "stateUpdate":
-        return { ...base, writes: Object.keys(node.set) };
+      case "stateUpdate": {
+        const computation = describeComputations(node.set);
+        return { ...base, writes: Object.keys(node.set), ...(computation ? { computation } : {}) };
+      }
       case "wait": {
         const event = system.events.find((e) => e.id === node.event);
         return { ...base, awaits: { id: node.event, label: event?.label ?? node.event } };
       }
-      case "outcome":
-        return { ...base, result: node.result, reason: node.reason ? describeValue(node.reason) : undefined };
+      case "outcome": {
+        const computation = describeComputations(node.set);
+        return {
+          ...base,
+          result: node.result,
+          reason: node.reason ? describeValue(node.reason) : undefined,
+          ...(node.set ? { writes: Object.keys(node.set) } : {}),
+          ...(computation ? { computation } : {}),
+        };
+      }
       default:
         return base;
     }
@@ -189,9 +193,24 @@ function describeLiteral(value: Primitive): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-export function describeValue(source: ValueSource | { value: unknown }): string {
+const FUNCTION_SYMBOLS: Record<FunctionName, string> = { add: "+", subtract: "−" };
+
+/** A value in readable form: a reference, a literal, or "state.balance − input.amount" (nested parts in parentheses). */
+export function describeValue(source: ValueSource | { value: unknown }, nested = false): string {
   if ("ref" in source) return source.ref;
-  return JSON.stringify(source.value);
+  if ("value" in source) return JSON.stringify(source.value);
+  const fn = computedFunction(source)!;
+  const [a, b] = computedArgs(source);
+  const text = `${describeValue(a, true)} ${FUNCTION_SYMBOLS[fn]} ${describeValue(b, true)}`;
+  return nested ? `(${text})` : text;
+}
+
+/** "key = <computation>" for every computed value a set writes; plain copies are left to `writes`. */
+function describeComputations(set: Record<string, ValueSource> | undefined): string | undefined {
+  const lines = Object.entries(set ?? {})
+    .filter(([, source]) => computedFunction(source))
+    .map(([key, source]) => `${key} = ${describeValue(source)}`);
+  return lines.length > 0 ? lines.join("; ") : undefined;
 }
 
 export function operatorSymbol(op: string): string {

@@ -165,8 +165,8 @@ function printEntry(entry: TraceEntry): void {
         if (entry.matched === "otherwise") detail("no rule applied → otherwise");
       }
       break;
-    case "action":
-      detail(`${entry.action}(${entry.args.map(operand).join(", ")}) = ${entry.result} → state.${entry.assignTo}`);
+    case "stateUpdate":
+      for (const [key, value] of Object.entries(entry.values)) if (value.fn) detail(`${key} = ${operand(value)} = ${fmt(value.value)}`);
       break;
     case "wait":
       detail(`⏸ suspended, waiting for event ${entry.event.id} (${entry.event.label})`);
@@ -176,6 +176,7 @@ function printEntry(entry: TraceEntry): void {
       break;
     case "outcome":
       detail(`result: ${entry.result}${entry.reason ? `, reason: ${entry.reason}` : ""}`);
+      for (const [key, value] of Object.entries(entry.values ?? {})) if (value.fn) detail(`${key} = ${operand(value)} = ${fmt(value.value)}`);
       break;
     default:
       break;
@@ -196,7 +197,11 @@ function conditionLines(c: EvaluatedCondition, depth = 0): string[] {
   return [`${pad}${operand(c.left)} ${c.op} ${operand(c.right)} → ${c.result}`];
 }
 
-function operand(o: Operand): string {
+function operand(o: Operand, nested = false): string {
+  if (o.fn && o.args) {
+    const text = `${operand(o.args[0]!, true)} ${o.fn === "add" ? "+" : "-"} ${operand(o.args[1]!, true)}`;
+    return nested ? `(${text})` : text;
+  }
   if (o.type !== undefined) {
     // Left operand of "hasType": show the actual type, and the value when there is one.
     const shown = o.type === "missing" || o.type === "object" || o.type === "array" ? o.type : `${fmt(o.value)}: ${o.type}`;

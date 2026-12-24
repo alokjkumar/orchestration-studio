@@ -149,7 +149,7 @@ describe("presentOverlay (execution at both levels)", () => {
     const raw2 = sameTargetSystem();
     raw2.nodes[2].component = "svc";
     raw2.initialState = { counter: 0 };
-    raw2.nodes.splice(2, 0, { id: "bump", type: "action", label: "Bump", component: "svc", action: "add", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "check" });
+    raw2.nodes.splice(2, 0, { id: "bump", type: "stateUpdate", label: "Bump", component: "svc", set: { counter: { add: [{ ref: "state.counter" }, { value: 1 }] } }, next: "check" });
     raw2.nodes[1].next = "bump";
     raw2.nodes[3].condition = { left: { ref: "state.counter" }, op: "lt", right: { value: 3 } };
     raw2.nodes[3].onTrue = "call";

@@ -14,7 +14,7 @@ describe("buildGraph", () => {
   it("creates one graph node per definition node, covering every node type", () => {
     expect(graph.nodes.map((n) => n.id)).toEqual(reference.nodes.map((n) => n.id));
     expect(new Set(graph.nodes.map((n) => n.nodeType))).toEqual(
-      new Set(["trigger", "service", "decision", "action", "stateUpdate", "outcome"]),
+      new Set(["trigger", "service", "decision", "stateUpdate", "outcome"]),
     );
   });
 
@@ -55,7 +55,7 @@ describe("buildGraph", () => {
     expect(byId("check-funds").condition).toBe("state.availableBalance ≥ input.amount");
     expect(byId("check-currency").condition).toBe('input.currency in ["GBP","EUR","USD"]');
     expect(byId("calculate-remaining-balance").computation).toBe(
-      "availableBalance = subtract(state.availableBalance, input.amount)",
+      "availableBalance = state.availableBalance − input.amount",
     );
     expect(byId("mark-accepted").writes).toEqual(expect.arrayContaining(["reservedAmount", "status"]));
     expect(byId("rejected")).toMatchObject({ result: "rejected", reason: "state.rejectionReason" });

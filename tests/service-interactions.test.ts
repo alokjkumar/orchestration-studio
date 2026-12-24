@@ -121,7 +121,7 @@ describe("invalid request references", () => {
 
   it("rejects malformed request schemas", () => {
     expect(issuesFor((s) => (submitNode(s).request = {}))[0]).toMatchObject({ path: `nodes[${submitIndex}].request`, message: "must declare at least one field" });
-    expect(issuesFor((s) => (submitNode(s).request.nested = { value: { a: 1 } }))[0]?.path).toBe(`nodes[${submitIndex}].request.nested`);
+    expect(issuesFor((s) => (submitNode(s).request.nested = { value: { a: 1 } }))[0]?.path).toBe(`nodes[${submitIndex}].request.nested.value`);
     expect(issuesFor((s) => (submitNode(s).request["bad key"] = { value: 1 }))[0]?.path).toContain(`nodes[${submitIndex}].request`);
     expect(issuesFor((s) => (submitNode(s).request.subjectId = { ref: "input.__proto__" }))[0]?.message).toMatch(/reserved/);
   });
