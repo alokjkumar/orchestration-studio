@@ -23,13 +23,13 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 ## Packaging and workspaces (v1.0)
 
-### Verify Linux and Windows
+### Check the interface by hand on Linux and Windows
 
 **Found in:** v1.0 external workspaces.
 
-**Problem.** The package acceptance test is now plain Node.js (`scripts/acceptance.ts`, `scripts/acceptance-workspace.mjs`), and CI runs it on Linux, macOS and Windows with Node.js 22, 24 and 26 (`.github/workflows/ci.yml`). It has passed only on macOS so far, because CI can't run until the repository is on GitHub. On Windows, symlink (junction) handling, `fs.watch` recursion and `npx` shims are exercised for the first time there. Manual browser and user-experience checks on Linux and Windows are separate, and still to do.
+**Problem.** CI runs the end-to-end package test on Linux, macOS and Windows with Node.js 22, 24 and 26 (`.github/workflows/ci.yml`), and the whole matrix passes. Its first full run found a Windows-only bug (a path comparison in the workspace scan), fixed before 1.0.0. The interface itself has only been checked by hand in a browser on macOS: live updates, the diagram, export and Presenter mode on Linux and Windows are covered only as far as the automated tests reach.
 
-**Done when:** the CI matrix passes on all three platforms, the README's "Compatibility" section lists them, and the manual checks are done.
+**Done when:** a manual browser check of the main journey (open, choose a scenario, edit a mock, a live definition change, export) is done on Linux and on Windows, and the README's "Compatibility" section says so.
 
 ### Type declarations for NodeNext consumers
 
