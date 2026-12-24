@@ -69,6 +69,11 @@ If a change spans categories, use the prefix of its main purpose, and keep frame
 
 - Before merging, run `npm test`, `npm run typecheck` and `npm run simulate` for the scenarios you changed. Also run `npm run build` if `web/`, `cli/`, `testing/`, `templates/` or `docs/` changed, and `npm run test:acceptance` if packaging, the CLI or the workspace file API changed (`ACCEPTANCE_DOCKER=1` adds Linux containers when Docker is running).
 - A change to the definition vocabulary or format needs a docs change (`docs/reference.md`, and `docs/modelling-guide.md` where relevant) and a `CHANGELOG.md` entry in the same branch.
+- **Review the documentation before every merge.** Check each document against the branch's changes (`git diff main...<branch>`): the README, `docs/` (user guide, modelling guide, reference), `CHANGELOG.md`, the workspace templates, the systems' `requirements.md`, and the contributor docs. Update any that no longer match. Then record the review as the branch's last commit, with a `Docs-Reviewed:` trailer saying what was checked and what was updated (or why nothing needed to be):
+  ```sh
+  git commit --allow-empty -m "Review documentation for <branch>" -m "Docs-Reviewed: <summary>"
+  ```
+  A Claude Code hook (`.claude/hooks/require-docs-review.mjs`, registered in `.claude/settings.json`) blocks any `git merge` that Claude Code runs when the branch has no such commit, or when files changed after it.
 - Merge into `main` with `git merge --no-ff`, using the message `Merge <branch>: <summary>`.
 - `experiment/` branches are not merged into `main` as they are. If an experiment succeeds, redo it properly on a `feature/` or `fix/` branch.
 - Nothing is pushed to a remote unless that is explicitly requested.

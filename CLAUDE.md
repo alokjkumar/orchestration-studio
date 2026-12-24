@@ -160,6 +160,7 @@ The full convention, with examples, is in `CONTRIBUTING.md`. Cut every branch fr
 | `docs/` | Documentation only |
 
 - Pick the prefix from the change's main purpose. Keep framework and system changes on separate branches: a system change that needs a framework change waits for a `feature/` branch.
+- Before any merge, review all documentation against the branch's changes, update what no longer matches, and record it as the branch's last commit with a `Docs-Reviewed:` trailer (see `CONTRIBUTING.md`). A PreToolUse hook (`.claude/hooks/require-docs-review.mjs`) denies `git merge` otherwise, or when files changed after the review. Don't work around it.
 - Commit, merge or tag only when asked. Merge with `--no-ff` ("Merge <branch>: <summary>"). Never push to a remote unless asked.
 - **The workshop baseline is protected.** `systems/customer-onboarding` on `main` is the starting point for workshop participants. Do workshop extensions (email verification, retries, async continuation) on `system/customer-onboarding-<topic>` branches, and do not merge them, or change the baseline on `main`, without explicit approval.
 
