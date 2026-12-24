@@ -1,47 +1,81 @@
 /* Orchestration Studio — desktop-first workshop UI. One stylesheet, CSS variables. */
 
+/*
+ * Colour scheme. Every colour token is light-dark(<light>, <dark>), resolved by the
+ * element's color-scheme: the browser/OS preference by default, or the user's explicit
+ * choice, which the theme switch sets as data-theme on <html> (React Flow reads it too).
+ */
 :root {
-  --bg: #f5f6f8;
-  --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --border: #d9dde3;
-  --border-strong: #b8bec8;
-  --text: #1c2330;
-  --text-2: #4a5466;
-  --muted: #6b7588;
-  --accent: #2f6fdf;
-  --accent-soft: #e6efff;
-  --path: #2f6fdf;
-  --edge: #8f98a8;
-  --grid: #e3e6eb;
-  --danger: #c62828;
-  --danger-soft: #fdecec;
-  --warn: #9a6200;
-  --warn-soft: #fff5e0;
-  --ok: #1f7a4d;
-  --edited: #7a3fbf;
-  --edited-soft: #f3ebfd;
+  color-scheme: light dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root {
+  --bg: light-dark(#f5f6f8, #0f1319);
+  --surface: light-dark(#ffffff, #171c24);
+  --surface-2: light-dark(#f0f2f5, #202732);
+  --border: light-dark(#d9dde3, #2f3746);
+  --border-strong: light-dark(#b8bec8, #4a5466);
+  --text: light-dark(#1c2330, #cdd3dd);
+  --text-2: light-dark(#4a5466, #a2abba);
+  --muted: light-dark(#6b7588, #7f899b);
+  --accent: light-dark(#2f6fdf, #3a6fc4);
+  --on-accent: light-dark(#ffffff, #e8ecf2);
+  --accent-soft: light-dark(#e6efff, #19263d);
+  --accent-border: light-dark(#bcd0f5, #2c4677);
+  --path: light-dark(#2f6fdf, #4677c9);
+  --edge: light-dark(#8f98a8, #5d6678);
+  --grid: light-dark(#e3e6eb, #262d38);
+  --danger: light-dark(#c62828, #c94545);
+  --danger-soft: light-dark(#fdecec, #3a1b1e);
+  --danger-border: light-dark(#efb2b2, #6e2e33);
+  --danger-text: light-dark(#9b1c1c, #d99090);
+  --warn: light-dark(#9a6200, #c9973f);
+  --warn-soft: light-dark(#fff5e0, #31270f);
+  --warn-border: light-dark(#f0d49a, #5e4a1c);
+  --ok: light-dark(#1f7a4d, #45a072);
+  --edited: light-dark(#7a3fbf, #9f7fd6);
+  --edited-soft: light-dark(#f3ebfd, #2b2140);
+  --changed-row: light-dark(#fff8e1, #2e2812);
+  --selected-outline: light-dark(#111827, #cdd3dd);
+  --shadow: light-dark(rgba(20, 30, 50, 1), rgba(0, 0, 0, 1));
+  --branch-true: light-dark(#1f6b43, #62b388);
+  --branch-true-border: light-dark(#6aa987, #36694f);
+  --branch-false: light-dark(#9a2b2b, #d48a8a);
+  --branch-false-border: light-dark(#d39494, #7a4040);
 
   /* Node types: colour is a secondary cue; shape and text carry the meaning. */
-  --t-trigger: #334155;
-  --t-service: #1d5fa8;
-  --t-decision: #a15c00;
-  --t-action: #6b3fa0;
-  --t-stateUpdate: #0f766e;
-  --t-outcome: #1c2330;
-  --t-wait: #8a5a00;
-  --waiting: #c07a00;
-  --waiting-soft: #fff4dc;
+  --t-trigger: light-dark(#334155, #8a96a9);
+  --t-service: light-dark(#1d5fa8, #5689cc);
+  --t-decision: light-dark(#a15c00, #c48a3c);
+  --t-action: light-dark(#6b3fa0, #9a7fc8);
+  --t-stateUpdate: light-dark(#0f766e, #2e9c90);
+  --t-outcome: light-dark(#1c2330, #cdd3dd);
+  --t-wait: light-dark(#8a5a00, #c0963c);
+  --waiting: light-dark(#c07a00, #b97c18);
+  --waiting-soft: light-dark(#fff4dc, #30260e);
+
+  /* Subprocesses (collapsed nodes, frames and exits). */
+  --subprocess: light-dark(#3b4a63, #98a3b6);
+  --subprocess-border: light-dark(#8794ab, #56627a);
+  --subprocess-stack: light-dark(#a6b0c2, #4a5466);
+  --subprocess-bg-top: light-dark(#f7f9fc, #1d232d);
+  --subprocess-bg-bottom: light-dark(#eef2f8, #19202a);
 
   /* Component palette (by definition order). */
-  --component-0: #2563a8;
-  --component-1: #0f766e;
-  --component-2: #b45309;
-  --component-3: #9d174d;
-  --component-4: #4d7c0f;
-  --component-5: #6d28d9;
-  --component-6: #0e7490;
-  --component-7: #a16207;
+  --component-0: light-dark(#2563a8, #5a8fcf);
+  --component-1: light-dark(#0f766e, #30a094);
+  --component-2: light-dark(#b45309, #cf8443);
+  --component-3: light-dark(#9d174d, #cf6890);
+  --component-4: light-dark(#4d7c0f, #85ad4c);
+  --component-5: light-dark(#6d28d9, #9580d2);
+  --component-6: light-dark(#0e7490, #389ebb);
+  --component-7: light-dark(#a16207, #c29637);
 
   --radius: 8px;
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -192,12 +226,12 @@ code,
   position: relative;
   padding: 8px 16px 8px 16px;
   background: var(--accent-soft);
-  border-bottom: 1px solid #bcd0f5;
+  border-bottom: 1px solid var(--accent-border);
   font-size: 13px;
 }
 .notices--warn {
   background: var(--warn-soft);
-  border-bottom-color: #f0d49a;
+  border-bottom-color: var(--warn-border);
 }
 .notices__title {
   font-weight: 600;
@@ -362,7 +396,7 @@ textarea {
 }
 .segmented button.is-active {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .segmented button:disabled {
@@ -390,8 +424,8 @@ textarea {
   font-size: 12px;
   font-weight: 600;
   color: var(--chip);
-  background: color-mix(in srgb, var(--chip) 10%, white);
-  border: 1px solid color-mix(in srgb, var(--chip) 35%, white);
+  background: color-mix(in srgb, var(--chip) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--chip) 35%, var(--surface));
   border-radius: 999px;
   padding: 1px 8px;
   white-space: nowrap;
@@ -512,7 +546,7 @@ textarea {
   background: var(--surface);
 }
 .op-card--overridden {
-  border-color: color-mix(in srgb, var(--edited) 45%, white);
+  border-color: color-mix(in srgb, var(--edited) 45%, var(--surface));
 }
 .op-card__header {
   display: flex;
@@ -556,7 +590,7 @@ textarea {
 
 /* Response sequences: one response per call. */
 .hint--warning {
-  color: var(--warn, #9a6700);
+  color: var(--warn);
 }
 .mock-sequence__list {
   list-style: none;
@@ -657,7 +691,7 @@ textarea {
 .stale-banner {
   padding: 8px 12px;
   background: var(--warn-soft);
-  border-bottom: 1px solid #f0d49a;
+  border-bottom: 1px solid var(--warn-border);
   color: var(--warn);
   font-size: 13px;
 }
@@ -665,6 +699,19 @@ textarea {
 .graph {
   flex: 1;
   min-height: 0;
+}
+/* React Flow follows the same color-scheme; map its chrome onto our tokens. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 60%, transparent);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-2);
+  --xy-controls-button-color: var(--text-2);
+  --xy-controls-button-color-hover: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-edge-label-background-color: var(--surface);
+  --xy-edge-label-color: var(--text-2);
 }
 .graph--stale .react-flow__viewport {
   opacity: 0.4;
@@ -717,11 +764,11 @@ textarea {
 .wf-node {
   --type: var(--t-trigger);
   background: var(--surface);
-  border: 1.5px solid color-mix(in srgb, var(--type) 45%, white);
+  border: 1.5px solid color-mix(in srgb, var(--type) 45%, var(--surface));
   border-left: 5px solid var(--type);
   border-radius: 6px;
   padding: 7px 10px 8px;
-  box-shadow: 0 1px 2px rgba(20, 30, 50, 0.06);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 6%, transparent);
   cursor: pointer;
   transition: opacity 0.15s;
 }
@@ -737,7 +784,7 @@ textarea {
 }
 .wf-node--decision {
   --type: var(--t-decision);
-  background: color-mix(in srgb, var(--t-decision) 4%, white);
+  background: color-mix(in srgb, var(--t-decision) 4%, var(--surface));
 }
 .wf-node--action {
   --type: var(--t-action);
@@ -793,7 +840,7 @@ textarea {
 .wf-node__steps {
   margin-left: auto;
   background: var(--path);
-  color: white;
+  color: var(--on-accent);
   border-radius: 999px;
   padding: 1px 7px;
   font-size: 11px;
@@ -803,7 +850,7 @@ textarea {
 .wf-node__error {
   margin-left: auto;
   background: var(--danger);
-  color: white;
+  color: var(--on-accent);
   border-radius: 999px;
   padding: 1px 7px;
   font-size: 11px;
@@ -818,19 +865,19 @@ textarea {
   border-style: dashed;
 }
 .wf-node.is-executed {
-  box-shadow: 0 0 0 2.5px var(--path), 0 2px 6px rgba(47, 111, 223, 0.2);
+  box-shadow: 0 0 0 2.5px var(--path), 0 2px 6px color-mix(in srgb, var(--path) 20%, transparent);
 }
 .wf-node.is-outcome {
-  box-shadow: 0 0 0 4px var(--path), 0 3px 10px rgba(47, 111, 223, 0.3);
+  box-shadow: 0 0 0 4px var(--path), 0 3px 10px color-mix(in srgb, var(--path) 30%, transparent);
 }
 .wf-node.is-error {
-  box-shadow: 0 0 0 3px var(--danger), 0 3px 10px rgba(198, 40, 40, 0.25);
+  box-shadow: 0 0 0 3px var(--danger), 0 3px 10px color-mix(in srgb, var(--danger) 25%, transparent);
 }
 .wf-node.is-dimmed {
   opacity: 0.38;
 }
 .wf-node.is-selected {
-  outline: 3px solid #111827;
+  outline: 3px solid var(--selected-outline);
   outline-offset: 3px;
 }
 
@@ -869,17 +916,17 @@ textarea {
   color: var(--text-2);
 }
 .wf-edge-label--true {
-  color: #1f6b43;
-  border-color: #6aa987;
+  color: var(--branch-true);
+  border-color: var(--branch-true-border);
 }
 .wf-edge-label--false {
-  color: #9a2b2b;
-  border-color: #d39494;
+  color: var(--branch-false);
+  border-color: var(--branch-false-border);
 }
 .wf-edge-label--executed {
   background: var(--path);
   border-color: var(--path);
-  color: white;
+  color: var(--on-accent);
 }
 .wf-edge-label--dimmed {
   opacity: 0.35;
@@ -918,7 +965,7 @@ textarea {
   border-left: 5px solid var(--accent);
 }
 .result-card--error {
-  border: 1px solid #efb2b2;
+  border: 1px solid var(--danger-border);
   border-left: 5px solid var(--danger);
   background: var(--danger-soft);
 }
@@ -1109,7 +1156,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 .state-table tr.is-changed td {
-  background: #fff8e1;
+  background: var(--changed-row);
   font-weight: 600;
 }
 .changes {
@@ -1144,6 +1191,10 @@ textarea {
 .segmented--mode button {
   font-weight: 600;
 }
+.segmented--theme button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
 .button.is-active {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -1152,7 +1203,7 @@ textarea {
 .presentation-banner {
   padding: 6px 12px;
   background: var(--warn-soft);
-  border-bottom: 1px solid #f0d49a;
+  border-bottom: 1px solid var(--warn-border);
   color: var(--warn);
   font-size: 13px;
 }
@@ -1166,14 +1217,14 @@ textarea {
 /* Subprocess nodes ---------------------------------------------------------- */
 
 .wf-node--subprocess {
-  --type: #3b4a63;
-  border: 1.5px solid #8794ab;
+  --type: var(--subprocess);
+  border: 1.5px solid var(--subprocess-border);
   border-left: 5px solid var(--type);
-  background: linear-gradient(#f7f9fc, #eef2f8);
-  box-shadow: 3px 3px 0 -1px #fff, 3px 3px 0 0 #a6b0c2, 0 1px 2px rgba(20, 30, 50, 0.06);
+  background: linear-gradient(var(--subprocess-bg-top), var(--subprocess-bg-bottom));
+  box-shadow: 3px 3px 0 -1px var(--surface), 3px 3px 0 0 var(--subprocess-stack), 0 1px 2px color-mix(in srgb, var(--shadow) 6%, transparent);
 }
 .wf-node__toggle {
-  border: 1px solid color-mix(in srgb, var(--type) 40%, white);
+  border: 1px solid color-mix(in srgb, var(--type) 40%, var(--surface));
   background: var(--surface);
   color: var(--type);
   border-radius: 4px;
@@ -1218,24 +1269,24 @@ textarea {
   pointer-events: none;
 }
 .wf-frame--frame {
-  border: 1.5px dashed #8794ab;
+  border: 1.5px dashed var(--subprocess-border);
   border-radius: 10px;
-  background: rgba(59, 74, 99, 0.035);
+  background: color-mix(in srgb, var(--subprocess) 4%, transparent);
 }
 .wf-frame.is-dimmed {
   opacity: 0.45;
 }
 .wf-frame.is-executed {
-  border-color: color-mix(in srgb, var(--path) 55%, white);
+  border-color: color-mix(in srgb, var(--path) 55%, var(--surface));
 }
 .wf-frame__header {
   pointer-events: all;
   margin: 4px 6px;
   padding: 1px 8px;
-  border: 1px solid #8794ab;
+  border: 1px solid var(--subprocess-border);
   border-radius: 999px;
   background: var(--surface);
-  color: #3b4a63;
+  color: var(--subprocess);
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
@@ -1257,7 +1308,7 @@ textarea {
   width: 100%;
   height: 100%;
   background: color-mix(in srgb, var(--chip) 5%, transparent);
-  border-color: color-mix(in srgb, var(--chip) 30%, white);
+  border-color: color-mix(in srgb, var(--chip) 30%, var(--surface));
   border-style: solid;
   border-width: 0 1px 0 0;
   pointer-events: none;
@@ -1271,7 +1322,7 @@ textarea {
   font-size: 15px;
   color: var(--chip);
   border-bottom: 3px solid var(--chip);
-  background: color-mix(in srgb, var(--chip) 10%, white);
+  background: color-mix(in srgb, var(--chip) 10%, var(--surface));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1299,7 +1350,7 @@ textarea {
   flex-direction: column;
   justify-content: center;
   padding: 4px 12px;
-  border: 1.5px dashed color-mix(in srgb, var(--chip) 60%, white);
+  border: 1.5px dashed color-mix(in srgb, var(--chip) 60%, var(--surface));
   border-radius: 999px;
   background: var(--surface);
   line-height: 1.25;
@@ -1320,7 +1371,7 @@ textarea {
 .wf-stub.is-executed {
   border-style: solid;
   border-color: var(--path);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--path) 30%, white);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--path) 30%, var(--surface));
 }
 .wf-stub.is-dimmed {
   opacity: 0.38;
@@ -1341,12 +1392,12 @@ textarea {
   white-space: normal;
   border-radius: 8px;
   line-height: 1.25;
-  color: #3b4a63;
-  border-color: #8794ab;
+  color: var(--subprocess);
+  border-color: var(--subprocess-border);
 }
 
 .legend__type--subprocess {
-  color: #3b4a63;
+  color: var(--subprocess);
 }
 .legend__type--stub {
   color: var(--muted);
@@ -1483,7 +1534,7 @@ textarea {
   flex-direction: column;
   background: var(--surface);
   border-left: 1px solid var(--border);
-  box-shadow: -8px 0 24px rgba(20, 30, 50, 0.12);
+  box-shadow: -8px 0 24px color-mix(in srgb, var(--shadow) 12%, transparent);
 }
 .drawer__body {
   flex: 1;
@@ -1504,7 +1555,7 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 4px 16px rgba(20, 30, 50, 0.14);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow) 14%, transparent);
   font-size: 14px;
 }
 .node-card p {
@@ -1591,7 +1642,7 @@ textarea {
   font-weight: 600;
 }
 .badge--exhausted {
-  color: var(--danger, #b42318);
+  color: var(--danger);
   border-color: currentColor;
 }
 /* Presenter: a terminal standing for several outcomes with the same result. */
@@ -1666,7 +1717,7 @@ div.wf-node__merged {
 }
 .wf-calls-corner .wf-calls {
   margin-left: 0;
-  background: var(--surface, #fff);
+  background: var(--surface);
   box-shadow: 0 0 0 2px var(--warn-soft);
 }
 
@@ -1679,15 +1730,15 @@ div.wf-node__merged {
   --type: var(--t-wait);
   border-style: dashed;
   border-left-style: solid;
-  background: color-mix(in srgb, var(--t-wait) 4%, white);
+  background: color-mix(in srgb, var(--t-wait) 4%, var(--surface));
 }
 .wf-node.is-waiting {
-  box-shadow: 0 0 0 3px var(--waiting), 0 3px 10px rgba(192, 122, 0, 0.3);
+  box-shadow: 0 0 0 3px var(--waiting), 0 3px 10px color-mix(in srgb, var(--waiting) 30%, transparent);
   animation: wf-waiting 1.8s ease-in-out infinite;
 }
 @keyframes wf-waiting {
   50% {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--waiting) 45%, transparent), 0 3px 10px rgba(192, 122, 0, 0.3);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--waiting) 45%, transparent), 0 3px 10px color-mix(in srgb, var(--waiting) 30%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1698,7 +1749,7 @@ div.wf-node__merged {
 .wf-node__waiting {
   margin-left: auto;
   background: var(--waiting);
-  color: white;
+  color: var(--on-accent);
   border-radius: 999px;
   padding: 1px 7px;
   font-size: 11px;
@@ -1714,7 +1765,7 @@ div.wf-node__merged {
 }
 
 .result-card--suspended {
-  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, var(--surface));
   border-left: 5px solid var(--waiting);
   background: var(--waiting-soft);
 }
@@ -1732,10 +1783,10 @@ div.wf-node__merged {
 }
 .trace__lifecycle .trace__row {
   background: var(--waiting-soft);
-  border-top: 1px dashed color-mix(in srgb, var(--waiting) 50%, white);
+  border-top: 1px dashed color-mix(in srgb, var(--waiting) 50%, var(--surface));
 }
 .trace__lifecycle .trace__step {
-  background: color-mix(in srgb, var(--waiting) 25%, white);
+  background: color-mix(in srgb, var(--waiting) 25%, var(--surface));
 }
 .trace__row--waiting {
   cursor: default;
@@ -1746,12 +1797,12 @@ div.wf-node__merged {
 .badge--resumed {
   background: var(--waiting-soft);
   color: var(--t-wait);
-  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, var(--surface));
 }
 .button--primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 .button--primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 85%, black);
@@ -1760,7 +1811,7 @@ div.wf-node__merged {
 .inject-card {
   margin-top: 10px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--waiting) 40%, white);
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, var(--surface));
   border-radius: var(--radius);
   background: var(--surface);
   display: flex;
@@ -1789,7 +1840,7 @@ div.wf-node__merged {
 }
 .inject-card--compact {
   margin: 0;
-  box-shadow: 0 4px 16px rgba(20, 30, 50, 0.15);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow) 15%, transparent);
   min-width: 260px;
   max-width: 340px;
 }
@@ -1858,7 +1909,7 @@ div.wf-node__merged {
   font-weight: 400;
 }
 .stale-banner--connection {
-  background: #fde8e8;
-  border-bottom-color: #f2b8b8;
-  color: #9b1c1c;
+  background: var(--danger-soft);
+  border-bottom-color: var(--danger-border);
+  color: var(--danger-text);
 }

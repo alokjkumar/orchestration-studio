@@ -28,6 +28,8 @@ import {
   type Session,
 } from "./lib/session";
 import { workspaceStore } from "./lib/store";
+import { browserStorage } from "./browserStorage";
+import { applyThemePreference, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
 import { collapsedSet, currentPrefs, initialViewState, isCollapsed, viewReducer, type Mode } from "./lib/viewState";
 
 type Tab = "trace" | "node" | "state";
@@ -61,6 +63,12 @@ export function App() {
   const prefs = currentPrefs(view);
   const presenter = view.mode === "presenter";
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [theme, setThemeState] = useState<ThemePreference>(() => readThemePreference(browserStorage()));
+  const setTheme = (next: ThemePreference) => {
+    setThemeState(next);
+    writeThemePreference(browserStorage(), next);
+    applyThemePreference(document.documentElement, next);
+  };
   /** Counts Expand all / Collapse all, which re-fit the diagram (single toggles keep their place). */
   const [bulkToggles, setBulkToggles] = useState(0);
   const bulk = (type: "expandAll" | "collapseAll") => {
@@ -446,6 +454,17 @@ export function App() {
           Presenter
         </Seg>
       </div>
+      <div className="segmented segmented--theme" role="radiogroup" aria-label="Colour theme">
+        <Seg on={theme === "system"} onClick={() => setTheme("system")} title="Follow the browser or system setting">
+          Auto
+        </Seg>
+        <Seg on={theme === "light"} onClick={() => setTheme("light")} title="Light theme">
+          Light
+        </Seg>
+        <Seg on={theme === "dark"} onClick={() => setTheme("dark")} title="Dark theme">
+          Dark
+        </Seg>
+      </div>
     </header>
   );
 
@@ -611,9 +630,9 @@ export function App() {
   );
 }
 
-function Seg({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+function Seg({ on, disabled, onClick, title, children }: { on: boolean; disabled?: boolean; onClick: () => void; title?: string; children: React.ReactNode }) {
   return (
-    <button role="radio" aria-checked={on} className={on ? "is-active" : ""} disabled={disabled} onClick={onClick}>
+    <button role="radio" aria-checked={on} className={on ? "is-active" : ""} disabled={disabled} onClick={onClick} title={title}>
       {children}
     </button>
   );

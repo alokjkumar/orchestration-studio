@@ -57,6 +57,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
     - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes. `session` also holds a **continuation** (a run resumed with injected events), which any definition, scenario-file or configuration change discards with a notice;
     - `presentation` validates `presentation.json` against the definition; `collapse` turns the graph into its presented form (collapsed subprocesses, merged exits) and lifts the execution overlay onto it; `swimlanes` places nodes by owning component and service calls as stubs in the target's lane;
     - `viewState` holds per-mode view preferences (never simulation state).
+    - `theme` holds the colour-theme preference (Auto / Light / Dark). Auto follows the browser through CSS `light-dark()` tokens in `styles.css`; an explicit choice sets `data-theme` on `<html>` and is kept in the browser's localStorage, never in the workspace.
   - `web/src/lib/sources.ts` connects to the workspace file API (`EventSource("/api/events")`) and is the only code that talks to the network. `workspaceSource.ts` holds its pure rules:
     - a snapshot that is not newer than the one on screen is ignored;
     - the connection is "live" only after a snapshot on the current connection;

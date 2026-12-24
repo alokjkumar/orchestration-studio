@@ -299,7 +299,6 @@ export function WorkflowGraph(props: Props) {
         edgeTypes={EDGE_TYPES}
         onNodeClick={(_, node) => node.type === "workflow" && onSelectNode(node.id)}
         onPaneClick={() => onSelectNode(null)}
-        forceColorMode="light"
         nodesDraggable={false}
         nodesConnectable={false}
         elementsSelectable
@@ -335,15 +334,15 @@ function minimapColor(status: NodeStatus): string {
   switch (status) {
     case "executed":
     case "outcome":
-      return "#2f6fdf";
+      return "var(--path)";
     case "error":
-      return "#c62828";
+      return "var(--danger)";
     case "waiting":
-      return "#c07a00";
+      return "var(--waiting)";
     case "dimmed":
-      return "#d7dbe2";
+      return "var(--border)";
     default:
-      return "#9aa3b2";
+      return "var(--edge)";
   }
 }
 
