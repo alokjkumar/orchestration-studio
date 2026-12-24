@@ -29,6 +29,8 @@ import {
 } from "./lib/session";
 import { workspaceStore } from "./lib/store";
 import { browserStorage } from "./browserStorage";
+import { PanelResizer } from "./components/PanelResizer";
+import { clampPanelWidth, DEFAULT_PANEL_WIDTHS, type PanelSide, type PanelWidths } from "./lib/panelSizes";
 import { applyThemePreference, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
 import { collapsedSet, currentPrefs, initialViewState, isCollapsed, viewReducer, type Mode } from "./lib/viewState";
 
@@ -80,6 +82,26 @@ export function App() {
   const [advanced, setAdvanced] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  /** Workspace side-panel widths; null is the stylesheet's default. Display only. */
+  const [panelWidths, setPanelWidths] = useState<PanelWidths>(DEFAULT_PANEL_WIDTHS);
+  const setPanelWidth = (side: PanelSide) => (width: number | null) => setPanelWidths((w) => (w[side] === width ? w : { ...w, [side]: width }));
+  const panelStyle = {
+    ...(panelWidths.left !== null ? { "--left-w": `${panelWidths.left}px` } : {}),
+    ...(panelWidths.right !== null ? { "--right-w": `${panelWidths.right}px` } : {}),
+  } as React.CSSProperties;
+  // A narrower window must not squeeze the diagram: re-clamp resized panels to fit.
+  useEffect(() => {
+    if (panelWidths.left === null && panelWidths.right === null) return;
+    const onResize = () =>
+      setPanelWidths((w) => {
+        const widthOf = (side: PanelSide) => document.querySelector<HTMLElement>(`.panel--${side}`)?.getBoundingClientRect().width ?? 0;
+        const left = w.left === null ? null : clampPanelWidth("left", w.left, window.innerWidth, widthOf("right"));
+        const right = w.right === null ? null : clampPanelWidth("right", w.right, window.innerWidth, left ?? widthOf("left"));
+        return left === w.left && right === w.right ? w : { left, right };
+      });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [panelWidths.left === null && panelWidths.right === null]);
   const { fitView } = useReactFlow();
 
   const announce = (items: Notice[]) => {
@@ -557,7 +579,7 @@ export function App() {
   }
 
   return (
-    <div className={`app ${leftOpen ? "" : "app--left-closed"} ${rightOpen ? "" : "app--right-closed"}`}>
+    <div className={`app ${leftOpen ? "" : "app--left-closed"} ${rightOpen ? "" : "app--right-closed"}`} style={panelStyle}>
       {topbar}
 
       {scenario?.description && current && <div className="scenario-description">{scenario.description}</div>}
@@ -586,6 +608,7 @@ export function App() {
         )}
         {simulationControls}
       </aside>
+      {leftOpen && <PanelResizer side="left" label="Resize simulation panel" width={panelWidths.left} onChange={setPanelWidth("left")} />}
 
       <main className="canvas" aria-label="Workflow diagram">
         {toolbar}
@@ -598,6 +621,7 @@ export function App() {
         {graph && <Legend components={graph.components} presenter={false} swimlanes={prefs.layout === "swimlanes"} hasSubprocesses={hasSubprocesses} />}
       </main>
 
+      {rightOpen && <PanelResizer side="right" label="Resize results panel" width={panelWidths.right} onChange={setPanelWidth("right")} />}
       <aside className="panel panel--right" aria-label="Execution details">
         <div className="panel-section">
           <OutcomeCard run={run} scenario={scenario} />

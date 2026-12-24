@@ -130,6 +130,7 @@ Edits to `system.json`, `scenarios.json` and `presentation.json` appear without 
 The **Workspace / Presenter** switch changes only how the system is shown. Both share the same simulation.
 
 - **Workspace** is the detailed view: simulation controls and the Trace, Node and State tabs.
+  - Drag a side panel's inner edge to resize it (or focus the edge and use the arrow keys). Double-click the edge to return to the default width. Each panel can also be hidden with the ⟨ ⟩ buttons at either end of the diagram toolbar.
 - **Presenter** is for screen sharing with stakeholders: a full-width canvas, large business labels, subprocesses collapsed, and a concise outcome banner.
   - **Group outcomes by result** draws all outcomes with the same result (for example every "rejected") as one, lists the reasons, and highlights the one reached.
   - **Show details** reveals step numbers, conditions and service calls.

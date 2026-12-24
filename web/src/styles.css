@@ -129,8 +129,11 @@ code,
 /* ---------------------------------------------------------------- layout */
 
 .app {
+  /* Side-panel widths: the defaults, unless the panels were resized (--left-w, --right-w). */
+  --left-default: 330px;
+  --right-default: 400px;
   display: grid;
-  grid-template-columns: 330px minmax(0, 1fr) 400px;
+  grid-template-columns: var(--left-w, var(--left-default)) minmax(0, 1fr) var(--right-w, var(--right-default));
   grid-template-rows: auto auto auto minmax(0, 1fr);
   grid-template-areas:
     "top top top"
@@ -142,10 +145,10 @@ code,
 }
 
 .app--left-closed {
-  grid-template-columns: 0 minmax(0, 1fr) 400px;
+  grid-template-columns: 0 minmax(0, 1fr) var(--right-w, var(--right-default));
 }
 .app--right-closed {
-  grid-template-columns: 330px minmax(0, 1fr) 0;
+  grid-template-columns: var(--left-w, var(--left-default)) minmax(0, 1fr) 0;
 }
 .app--left-closed.app--right-closed {
   grid-template-columns: 0 minmax(0, 1fr) 0;
@@ -157,8 +160,44 @@ code,
 
 @media (max-width: 1279px) {
   .app {
-    grid-template-columns: 290px minmax(0, 1fr) 340px;
+    --left-default: 290px;
+    --right-default: 340px;
   }
+}
+
+/* Side-panel resize handles: they straddle the panel's inner border. */
+.resizer {
+  grid-row: 4;
+  z-index: 6;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+}
+.resizer--left {
+  grid-column: 1;
+  justify-self: end;
+  margin-right: -5px;
+}
+.resizer--right {
+  grid-column: 3;
+  justify-self: start;
+  margin-left: -5px;
+}
+.resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 2px;
+  transition: background 0.12s;
+}
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer.is-dragging::after {
+  background: var(--accent);
+}
+.resizer:focus-visible {
+  outline: none;
 }
 
 .topbar {
