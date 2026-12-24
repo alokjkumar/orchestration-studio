@@ -2,7 +2,7 @@
 
 All notable changes to Orchestration Studio are recorded here. Versions follow [Semantic Versioning](https://semver.org/): for the definition format, a breaking change is one that makes a valid definition or scenario file invalid, or changes its simulated result.
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-24)
 
 The first public release.
 
