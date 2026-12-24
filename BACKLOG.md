@@ -27,9 +27,9 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 **Found in:** v1.0 external workspaces.
 
-**Problem.** The package acceptance test (`npm run test:acceptance`) was run on macOS (arm64) with Node 20.20, 22.19 and 24.8. The Linux run (`ACCEPTANCE_DOCKER=1`, Node 20 and 22 containers holding only the tarball) is scripted but was not run, because Docker was not running. Windows was not tested at all. The code avoids POSIX-only behaviour: `O_NOFOLLOW` is used where it exists, the browser is opened with `start` on Windows, and paths are built with `node:path`. Three things are unverified on Windows: symlink and permission behaviour, `fs.watch` recursion and `npx` shims. The acceptance script itself is bash.
+**Problem.** The package acceptance test is now plain Node.js (`scripts/acceptance.ts`, `scripts/acceptance-workspace.mjs`), and CI runs it on Linux, macOS and Windows with Node.js 22, 24 and 26 (`.github/workflows/ci.yml`). It has passed only on macOS so far, because CI can't run until the repository is on GitHub. On Windows, symlink (junction) handling, `fs.watch` recursion and `npx` shims are exercised for the first time there. Manual browser and user-experience checks on Linux and Windows are separate, and still to do.
 
-**Done when:** the acceptance test passes in Linux containers and on a Windows machine, through a PowerShell port of `acceptance-workspace.sh` or Git Bash.
+**Done when:** the CI matrix passes on all three platforms, the README's "Compatibility" section lists them, and the manual checks are done.
 
 ### Type declarations for NodeNext consumers
 
@@ -39,12 +39,12 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 ### Before publishing to npm
 
-**Done when:**
-- `"private": true` is removed;
-- the quickstart and install instructions are switched from the tarball to the registry (`npx orchestration-studio init`): `README.md`, `docs/user-guide.md` ("Versions") and `templates/workspace/README.md` ("Upgrading");
-- `package.json` has `repository`, `homepage` and `bugs`, and the README's documentation links are absolute links to the tagged release (`…/blob/v<version>/docs/…`), so they work on the npm page;
-- `SECURITY.md` names a security contact;
-- the repository's history is reviewed before it is made public: design plans were committed under `.claude/plans/` before 1.0.0 and remain in the history;
-- the package name is checked for availability;
-- the acceptance test is run against a registry install (e.g. a local registry such as Verdaccio) as well as the tarball.
+The remaining steps are in `RELEASING.md` ("The first release"): prepare and verify the filtered public history; create and configure the repository; make it public and pass the full CI matrix; remove `"private": true`; tag; publish manually (rechecking the package name); then set up trusted publishing.
 
+**Also open:** a test against a registry install before the first publication (for example a local Verdaccio registry). Until then, the check after publishing in `RELEASING.md` covers it.
+
+### A short demonstration in the README
+
+**Problem.** The README describes the live diagram in words only. A short GIF (under 1 MB) after the introduction, showing a mocked fraud score edited from 95 to 20, the simulation rerunning, and a switch to Presenter, would show the value at a glance. Don't add a placeholder.
+
+**Done when:** the GIF is in the repository and linked from the README at the release tag, and the package audit still passes (the README is shipped; the image is not).

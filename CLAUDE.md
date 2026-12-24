@@ -17,7 +17,8 @@ npm run simulate -- <scenario> [--system <dir>] [--json] | --list
 npm run dev              # workflow interface at http://localhost:5173 (live-reloads systems/)
 npm run build            # the package into dist/: interface, engine, testing, CLI, types, templates, docs
 npm run cli -- <command> # the orchestration-studio CLI from source (init, open, validate, test, simulate, list, docs)
-npm run test:acceptance  # pack, install into a separate temporary workspace, test end to end (slow; needs npm)
+npm run test:acceptance  # pack, audit, install into a separate temporary workspace, test end to end (slow; needs npm)
+npm run release:check -- --stage pre-tag|publish   # release gates (RELEASING.md); never publishes
 ```
 
 Run `npm test`, `npm run typecheck` and `npm run simulate` before reporting work as done. Also run `npm run build` if `web/`, `cli/`, `testing/`, `templates/` or `docs/` changed, and `npm run test:acceptance` if packaging, the CLI or the workspace file API changed.
@@ -43,7 +44,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - `server.ts` serves `dist/web` from memory on 127.0.0.1.
   - `vite-plugin.ts` serves the same API from `npm run dev`.
   - `commands/` holds `init`, `open`, `validate`, `test` and `simulate`/`list`. `validate` and `test` reuse `web/src/lib/discovery.ts`, so the CLI reports exactly what the interface shows.
-- `scripts/simulate.ts` is the repo's `npm run simulate` wrapper around `cli/commands/simulate.ts`. `scripts/build-package.ts` assembles `dist/templates` and `dist/docs`, and fails if `systems/customer-onboarding` differs from the approved digests in `templates/workshop-baseline.json` (`scripts/baseline.ts`; no git or local `main` needed). Re-record them with `npm run baseline:record` only when a baseline change is explicitly approved. `scripts/audit-package.ts` and `scripts/acceptance.sh` verify the packed tarball.
+- `scripts/simulate.ts` is the repo's `npm run simulate` wrapper around `cli/commands/simulate.ts`. `scripts/build-package.ts` assembles `dist/templates` and `dist/docs`, and fails if `systems/customer-onboarding` differs from the approved digests in `templates/workshop-baseline.json` (`scripts/baseline.ts`; no git or local `main` needed). Re-record them with `npm run baseline:record` only when a baseline change is explicitly approved. `scripts/audit-package.ts` and `scripts/acceptance.ts` (with the self-contained, platform-independent `scripts/acceptance-workspace.mjs`) verify the packed tarball. `scripts/third-party.ts` computes the packages bundled into the interface, whose licences `build-package.ts` completes in `dist/web/THIRD-PARTY-LICENSES.md` and the audit checks. `scripts/release-check.ts` holds the release gates (`RELEASING.md`).
 - `templates/` holds workspace scaffolding (`workspace/`) and the starter system (`starter/`, tested in place by its `starter.test.ts`). The example templates are **not** duplicated: they are copied from `systems/` at build time.
 - `docs/` holds the shipped `user-guide.md`, `modelling-guide.md` and `reference.md`. Keep them in step with the engine and the interface. A change to the vocabulary or format needs a docs change and a `CHANGELOG.md` entry in the same branch. User-facing docs stay general-purpose: no workshop-specific instructions.
 - `web/` is the workflow interface (React, Vite, React Flow, dagre). It **contains no business logic**: it calls `validateSystem`, `validateScenarioFile`, `simulate`, `resume`, `checkExpectations`, `isNodeVisit` and `nodeTransitions` from the engine and only maps their output to the screen.
@@ -136,7 +137,8 @@ There are two kinds of test. Keep them apart.
 - **When a framework test fails after a `systems/` edit**, that is a boundary leak, not a reason to change the assertion. Report it.
 - **Package and workspace tests** (framework):
   - `tests/workspace-scan.test.ts`, `tests/workspace-server.test.ts`, `tests/cli-init.test.ts` and `tests/cli-commands.test.ts` build temporary workspaces with `tests/workspace-helpers.ts` (inline systems only; it may not locate the repo, which `boundaries.test.ts` enforces).
-  - `npm run test:acceptance` packs the tarball, audits its contents (`scripts/audit-package.ts`: no framework source, no machine paths, no system data except the three public examples) and installs it into a fresh temporary workspace outside the repo. It then runs init, install, validate, test (with custom tests), open (live add/modify/remove, security checks) and the re-init no-overwrite check there.
+  - `npm run test:acceptance` packs the tarball, audits its contents (`scripts/audit-package.ts`: no framework source, no machine paths, no system data except the three public examples, complete third-party notices, package metadata, README links at the release tag) and installs it into a fresh temporary workspace outside the repo. It then runs init, install, validate, test (with custom tests), open (live add/modify/remove, security checks) and the re-init no-overwrite check there. It runs on Linux, macOS and Windows, and CI (`.github/workflows/ci.yml`) runs it on all three with Node 22, 24 and 26.
+  - `tests/docs-consistency.test.ts` checks that the docs name the whole vocabulary, every CLI command and option, and the supported Node range. `tests/docs-review-hook.test.ts` tests the documentation-review hook.
 - **System tests import only the public API** (`orchestration-studio`, `orchestration-studio/testing`), never relative paths out of their directory. `tests/systems.test.ts` enforces this so every system directory stays portable to a workspace.
 - **Interface tests** are in `web/src/lib/*.test.ts` and run in Node (no DOM).
   - Most use the frozen fixtures (`reference-flow.json`, `service-interactions.json`) or inline systems, via `web/src/lib/test-fixtures.ts`.
@@ -160,10 +162,11 @@ The full convention, with examples, is in `CONTRIBUTING.md`. Cut every branch fr
 | `fix/` | Bug fixes |
 | `experiment/` | Technical experiments. Never merged into `main` as they are |
 | `docs/` | Documentation only |
+| `release/` | Preparing a release (version, changelog, release tooling) |
 
 - Pick the prefix from the change's main purpose. Keep framework and system changes on separate branches: a system change that needs a framework change waits for a `feature/` branch.
-- Before any merge, review all documentation against the branch's changes, update what no longer matches, and record it as the branch's last commit with a `Docs-Reviewed:` trailer (see `CONTRIBUTING.md`). A PreToolUse hook (`.claude/hooks/require-docs-review.mjs`) denies `git merge` otherwise, or when files changed after the review. Don't work around it.
-- Commit, merge or tag only when asked. Merge with `--no-ff` ("Merge <branch>: <summary>"). Never push to a remote unless asked.
+- Changes reach `main` through pull requests. Before raising one, review all documentation against the branch's changes (its diff and commits), update what no longer matches, and record the review as the branch's last commit with a `Docs-Reviewed:` trailer, which may conclude that no change is needed (see `CONTRIBUTING.md`). A PreToolUse hook (`.claude/hooks/require-docs-review.mjs`) denies `gh pr create`/`gh pr ready` without a current review, `git push` of a reviewed branch that changed since its review, and `git merge` of an unreviewed or stale branch. Any file change after the review makes it stale. Don't work around it.
+- Commit, push, open pull requests, merge or tag only when asked. Merge with a merge commit (`--no-ff`, "Merge <branch>: <summary>"). Never push to a remote unless asked.
 - **The workshop baseline is protected.** `systems/customer-onboarding` on `main` is the starting point for workshop participants. Do workshop extensions (email verification, retries, async continuation) on `system/customer-onboarding-<topic>` branches, and do not merge them, or change the baseline on `main`, without explicit approval.
 
 ## Conventions
