@@ -57,9 +57,16 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants:
   const preferences = calls("getPreferences")[0];
   const prefs = preferences?.nodeType === "service" ? preferences.response : undefined;
 
-  it("keeps the terminal status consistent with the outcome (BR-10)", () => {
-    if (result.status !== "completed") return;
-    expect(result.finalState?.status).toBe(result.outcome.result);
+  it("records the terminal result only as the outcome: the state holds delivery data only (BR-10)", () => {
+    expect(Object.keys(definition.initialState as object).sort()).toEqual(["deliveryChannel", "fallbackReason", "fallbackUsed"]);
+  });
+
+  it("rejects without sending when preferences are not found (BR-2, BR-6)", () => {
+    if (prefs === undefined || prefs.status === "found" || result.status !== "completed") return;
+    expect(result.outcome).toMatchObject({
+      result: "rejected",
+      reason: prefs.status === "not_found" ? "recipient_not_found" : "preferences_unavailable",
+    });
   });
 
   it("only sends through channels the recipient opted into (BR-2)", () => {

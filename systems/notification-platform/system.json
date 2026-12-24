@@ -7,7 +7,7 @@
     {
       "id": "notification-service",
       "label": "Notification Service",
-      "description": "Receives requests from product teams, routes them to a channel and owns the request status."
+      "description": "Receives requests from product teams, routes them to a channel and owns the request record."
     },
     {
       "id": "preference-service",
@@ -30,7 +30,7 @@
       "id": "getPreferences",
       "component": "preference-service",
       "label": "Get communication preferences",
-      "description": "Returns status \"found\", \"not_found\" or \"unavailable\". When found, smsOptIn and emailOptIn are booleans.",
+      "description": "Looks up the recipient's channel opt-ins.",
       "response": { "status": { "found": { "label": "Found", "fields": { "smsOptIn": { "type": "boolean", "label": "Opted into SMS" }, "emailOptIn": { "type": "boolean", "label": "Opted into email" } } }, "not_found": { "label": "Recipient not found" }, "unavailable": { "label": "Service unavailable" } } },
       "default": { "status": "found", "smsOptIn": true, "emailOptIn": true }
     },
@@ -38,7 +38,7 @@
       "id": "sendSms",
       "component": "sms-gateway",
       "label": "Send SMS",
-      "description": "Returns status \"delivered\", \"failed\" or \"timeout\".",
+      "description": "Sends the message by SMS.",
       "response": { "status": { "delivered": { "label": "Delivered", "fields": { "messageId": { "type": "string", "label": "Message ID" } } }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
       "default": { "status": "delivered", "messageId": "sms-0001" }
     },
@@ -46,7 +46,7 @@
       "id": "sendEmail",
       "component": "email-provider",
       "label": "Send email",
-      "description": "Returns status \"delivered\", \"failed\" or \"timeout\".",
+      "description": "Sends the message by email.",
       "response": { "status": { "delivered": { "label": "Delivered", "fields": { "messageId": { "type": "string", "label": "Message ID" } } }, "failed": { "label": "Failed" }, "timeout": { "label": "Timed out" } } },
       "default": { "status": "delivered", "messageId": "email-0001" }
     }
@@ -72,109 +72,69 @@
     }
   },
   "initialState": {
-    "status": "received",
     "deliveryChannel": null,
     "fallbackUsed": false,
-    "fallbackReason": null,
-    "reason": null
+    "fallbackReason": null
   },
   "nodes": [
+    { "id": "receive-request", "type": "trigger", "label": "Receive notification request", "component": "notification-service", "next": "validate-request" },
     {
-      "id": "receive-request",
-      "type": "trigger",
-      "label": "Receive notification request",
-      "component": "notification-service",
-      "next": "check-message"
-    },
-    {
-      "id": "check-message",
+      "id": "validate-request",
       "type": "decision",
-      "label": "Message is not empty?",
+      "label": "Request valid?",
+      "description": "The message must not be empty and the channel must be SMS or email. The first problem found is reported.",
       "component": "notification-service",
-      "condition": { "left": { "ref": "input.message" }, "op": "neq", "right": { "value": "" } },
-      "onTrue": "check-channel",
-      "onFalse": "reject-empty-message"
-    },
-    {
-      "id": "check-channel",
-      "type": "decision",
-      "label": "Preferred channel supported?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "input.preferredChannel" }, "op": "in", "right": { "value": ["sms", "email"] } },
-      "onTrue": "get-preferences",
-      "onFalse": "reject-unsupported-channel"
+      "rules": [
+        { "when": { "left": { "ref": "input.message" }, "op": "eq", "right": { "value": "" } }, "to": "rejected-empty-message", "label": "Message empty" },
+        {
+          "when": { "not": { "left": { "ref": "input.preferredChannel" }, "op": "in", "right": { "value": ["sms", "email"] } } },
+          "to": "rejected-unsupported-channel",
+          "label": "Channel not supported"
+        }
+      ],
+      "otherwise": { "to": "get-preferences", "label": "Valid" }
     },
     {
       "id": "get-preferences",
       "type": "service",
-      "label": "Retrieve communication preferences",
+      "label": "Get communication preferences",
       "component": "notification-service",
       "target": "preference-service",
       "operation": "getPreferences",
-      "next": "check-preferences-status-type"
+      "next": "route-preferences"
     },
     {
-      "id": "check-preferences-status-type",
+      "id": "route-preferences",
       "type": "decision",
-      "label": "Preference status is readable?",
+      "label": "Preferences found?",
       "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.status" }, "op": "hasType", "right": { "value": "string" } },
-      "onTrue": "check-recipient-known",
-      "onFalse": "reject-preferences-unavailable"
+      "match": { "ref": "responses.getPreferences.status" },
+      "cases": [
+        { "is": "found", "to": "choose-channel", "label": "Found" },
+        { "is": "not_found", "to": "rejected-recipient-not-found", "label": "Recipient unknown" },
+        { "is": "unavailable", "to": "rejected-preferences-unavailable", "label": "Service unavailable" }
+      ]
     },
     {
-      "id": "check-recipient-known",
+      "id": "choose-channel",
       "type": "decision",
-      "label": "Recipient not found?",
+      "label": "Which permitted channel?",
+      "description": "The preferred channel when the recipient opted into it; otherwise email when SMS was requested and the recipient opted into email. SMS is never a fallback.",
       "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.status" }, "op": "eq", "right": { "value": "not_found" } },
-      "onTrue": "reject-recipient-not-found",
-      "onFalse": "check-preferences-found"
+      "rules": [
+        { "when": { "all": [{ "left": { "ref": "input.preferredChannel" }, "op": "eq", "right": { "value": "sms" } }, { "left": { "ref": "responses.getPreferences.smsOptIn" }, "op": "eq", "right": { "value": true } }] }, "to": "send-sms", "label": "SMS permitted" },
+        { "when": { "all": [{ "left": { "ref": "input.preferredChannel" }, "op": "eq", "right": { "value": "sms" } }, { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "eq", "right": { "value": true } }] }, "to": "fallback-sms-not-permitted", "label": "SMS not permitted: fall back to email" },
+        { "when": { "all": [{ "left": { "ref": "input.preferredChannel" }, "op": "eq", "right": { "value": "email" } }, { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "eq", "right": { "value": true } }] }, "to": "send-email", "label": "Email permitted" }
+      ],
+      "otherwise": { "to": "rejected-no-permitted-channel", "label": "No permitted channel" }
     },
     {
-      "id": "check-preferences-found",
-      "type": "decision",
-      "label": "Preferences retrieved?",
+      "id": "fallback-sms-not-permitted",
+      "type": "stateUpdate",
+      "label": "Record fallback: SMS not permitted",
       "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.status" }, "op": "eq", "right": { "value": "found" } },
-      "onTrue": "check-sms-opt-in-type",
-      "onFalse": "reject-preferences-unavailable"
-    },
-    {
-      "id": "check-sms-opt-in-type",
-      "type": "decision",
-      "label": "SMS opt-in is a yes/no value?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.smsOptIn" }, "op": "hasType", "right": { "value": "boolean" } },
-      "onTrue": "check-email-opt-in-type",
-      "onFalse": "reject-preferences-unavailable"
-    },
-    {
-      "id": "check-email-opt-in-type",
-      "type": "decision",
-      "label": "Email opt-in is a yes/no value?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "hasType", "right": { "value": "boolean" } },
-      "onTrue": "route-preferred-channel",
-      "onFalse": "reject-preferences-unavailable"
-    },
-    {
-      "id": "route-preferred-channel",
-      "type": "decision",
-      "label": "SMS requested?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "input.preferredChannel" }, "op": "eq", "right": { "value": "sms" } },
-      "onTrue": "check-sms-permitted",
-      "onFalse": "check-email-permitted"
-    },
-    {
-      "id": "check-sms-permitted",
-      "type": "decision",
-      "label": "Recipient opted into SMS?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.smsOptIn" }, "op": "eq", "right": { "value": true } },
-      "onTrue": "send-sms",
-      "onFalse": "check-email-fallback-when-sms-not-permitted"
+      "set": { "fallbackUsed": { "value": true }, "fallbackReason": { "value": "sms_not_permitted" } },
+      "next": "send-email"
     },
     {
       "id": "send-sms",
@@ -183,76 +143,35 @@
       "component": "notification-service",
       "target": "sms-gateway",
       "operation": "sendSms",
-      "next": "check-sms-status-type"
+      "next": "route-sms"
     },
     {
-      "id": "check-sms-status-type",
-      "type": "decision",
-      "label": "SMS status is readable?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.sendSms.status" }, "op": "hasType", "right": { "value": "string" } },
-      "onTrue": "check-sms-delivered",
-      "onFalse": "check-email-fallback-when-sms-failed"
-    },
-    {
-      "id": "check-sms-delivered",
+      "id": "route-sms",
       "type": "decision",
       "label": "SMS delivered?",
       "component": "notification-service",
-      "condition": { "left": { "ref": "responses.sendSms.status" }, "op": "eq", "right": { "value": "delivered" } },
-      "onTrue": "mark-delivered-sms",
-      "onFalse": "check-email-fallback-when-sms-failed"
+      "match": { "ref": "responses.sendSms.status" },
+      "cases": [
+        { "is": "delivered", "to": "delivered-by-sms", "label": "Delivered" },
+        { "is": ["failed", "timeout"], "to": "check-email-fallback", "label": "Not delivered" }
+      ]
     },
     {
-      "id": "mark-delivered-sms",
-      "type": "stateUpdate",
-      "label": "Record delivery by SMS",
-      "component": "notification-service",
-      "set": { "status": { "value": "delivered" }, "deliveryChannel": { "value": "sms" } },
-      "next": "delivered"
-    },
-    {
-      "id": "check-email-fallback-when-sms-not-permitted",
+      "id": "check-email-fallback",
       "type": "decision",
-      "label": "Opted into email instead?",
+      "label": "Opted into email?",
       "component": "notification-service",
       "condition": { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "eq", "right": { "value": true } },
-      "onTrue": "mark-fallback-sms-not-permitted",
-      "onFalse": "reject-no-permitted-channel"
+      "onTrue": "fallback-sms-failed",
+      "onFalse": "failed-sms-no-fallback"
     },
     {
-      "id": "mark-fallback-sms-not-permitted",
+      "id": "fallback-sms-failed",
       "type": "stateUpdate",
-      "label": "Fall back to email: SMS not permitted",
-      "component": "notification-service",
-      "set": { "fallbackUsed": { "value": true }, "fallbackReason": { "value": "sms_not_permitted" } },
-      "next": "send-email"
-    },
-    {
-      "id": "check-email-fallback-when-sms-failed",
-      "type": "decision",
-      "label": "Opted into email for fallback?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "eq", "right": { "value": true } },
-      "onTrue": "mark-fallback-sms-failed",
-      "onFalse": "fail-sms-no-fallback"
-    },
-    {
-      "id": "mark-fallback-sms-failed",
-      "type": "stateUpdate",
-      "label": "Fall back to email: SMS failed",
+      "label": "Record fallback: SMS failed",
       "component": "notification-service",
       "set": { "fallbackUsed": { "value": true }, "fallbackReason": { "value": "sms_failed" } },
       "next": "send-email"
-    },
-    {
-      "id": "check-email-permitted",
-      "type": "decision",
-      "label": "Recipient opted into email?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.getPreferences.emailOptIn" }, "op": "eq", "right": { "value": true } },
-      "onTrue": "send-email",
-      "onFalse": "reject-no-permitted-channel"
     },
     {
       "id": "send-email",
@@ -261,112 +180,27 @@
       "component": "notification-service",
       "target": "email-provider",
       "operation": "sendEmail",
-      "next": "check-email-status-type"
+      "next": "route-email"
     },
     {
-      "id": "check-email-status-type",
-      "type": "decision",
-      "label": "Email status is readable?",
-      "component": "notification-service",
-      "condition": { "left": { "ref": "responses.sendEmail.status" }, "op": "hasType", "right": { "value": "string" } },
-      "onTrue": "check-email-delivered",
-      "onFalse": "fail-email"
-    },
-    {
-      "id": "check-email-delivered",
+      "id": "route-email",
       "type": "decision",
       "label": "Email delivered?",
       "component": "notification-service",
-      "condition": { "left": { "ref": "responses.sendEmail.status" }, "op": "eq", "right": { "value": "delivered" } },
-      "onTrue": "mark-delivered-email",
-      "onFalse": "fail-email"
+      "match": { "ref": "responses.sendEmail.status" },
+      "cases": [
+        { "is": "delivered", "to": "delivered-by-email", "label": "Delivered" },
+        { "is": ["failed", "timeout"], "to": "failed-email", "label": "Not delivered" }
+      ]
     },
-    {
-      "id": "mark-delivered-email",
-      "type": "stateUpdate",
-      "label": "Record delivery by email",
-      "component": "notification-service",
-      "set": { "status": { "value": "delivered" }, "deliveryChannel": { "value": "email" } },
-      "next": "delivered"
-    },
-    {
-      "id": "delivered",
-      "type": "outcome",
-      "label": "Notification delivered",
-      "component": "notification-service",
-      "result": "delivered"
-    },
-    {
-      "id": "fail-sms-no-fallback",
-      "type": "stateUpdate",
-      "label": "Fail: SMS failed, no email opt-in",
-      "component": "notification-service",
-      "set": { "status": { "value": "failed" }, "reason": { "value": "sms_failed_no_fallback" } },
-      "next": "failed"
-    },
-    {
-      "id": "fail-email",
-      "type": "stateUpdate",
-      "label": "Fail: email not delivered",
-      "component": "notification-service",
-      "set": { "status": { "value": "failed" }, "reason": { "value": "email_failed" } },
-      "next": "failed"
-    },
-    {
-      "id": "failed",
-      "type": "outcome",
-      "label": "Delivery failed",
-      "component": "notification-service",
-      "result": "failed",
-      "reason": { "ref": "state.reason" }
-    },
-    {
-      "id": "reject-empty-message",
-      "type": "stateUpdate",
-      "label": "Reject: empty message",
-      "component": "notification-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "empty_message" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-unsupported-channel",
-      "type": "stateUpdate",
-      "label": "Reject: unsupported channel",
-      "component": "notification-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "unsupported_channel" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-recipient-not-found",
-      "type": "stateUpdate",
-      "label": "Reject: recipient not found",
-      "component": "notification-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "recipient_not_found" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-preferences-unavailable",
-      "type": "stateUpdate",
-      "label": "Reject: preferences unavailable",
-      "component": "notification-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "preferences_unavailable" } },
-      "next": "rejected"
-    },
-    {
-      "id": "reject-no-permitted-channel",
-      "type": "stateUpdate",
-      "label": "Reject: no permitted channel",
-      "component": "notification-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "no_permitted_channel" } },
-      "next": "rejected"
-    },
-    {
-      "id": "rejected",
-      "type": "outcome",
-      "label": "Request rejected",
-      "component": "notification-service",
-      "result": "rejected",
-      "reason": { "ref": "state.reason" }
-    }
+    { "id": "delivered-by-sms", "type": "outcome", "label": "Delivered by SMS", "component": "notification-service", "result": "delivered", "set": { "deliveryChannel": { "value": "sms" } } },
+    { "id": "delivered-by-email", "type": "outcome", "label": "Delivered by email", "component": "notification-service", "result": "delivered", "set": { "deliveryChannel": { "value": "email" } } },
+    { "id": "failed-sms-no-fallback", "type": "outcome", "label": "Failed: SMS failed, no email fallback", "component": "notification-service", "result": "failed", "reason": { "value": "sms_failed_no_fallback" } },
+    { "id": "failed-email", "type": "outcome", "label": "Failed: email not delivered", "component": "notification-service", "result": "failed", "reason": { "value": "email_failed" } },
+    { "id": "rejected-empty-message", "type": "outcome", "label": "Rejected: empty message", "component": "notification-service", "result": "rejected", "reason": { "value": "empty_message" } },
+    { "id": "rejected-unsupported-channel", "type": "outcome", "label": "Rejected: unsupported channel", "component": "notification-service", "result": "rejected", "reason": { "value": "unsupported_channel" } },
+    { "id": "rejected-recipient-not-found", "type": "outcome", "label": "Rejected: recipient not found", "component": "notification-service", "result": "rejected", "reason": { "value": "recipient_not_found" } },
+    { "id": "rejected-preferences-unavailable", "type": "outcome", "label": "Rejected: preferences unavailable", "component": "notification-service", "result": "rejected", "reason": { "value": "preferences_unavailable" } },
+    { "id": "rejected-no-permitted-channel", "type": "outcome", "label": "Rejected: no permitted channel", "component": "notification-service", "result": "rejected", "reason": { "value": "no_permitted_channel" } }
   ]
 }
