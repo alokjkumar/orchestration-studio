@@ -18,7 +18,7 @@ Product managers describe system changes in natural language. You turn them into
 
 - Change only files under `systems/`, unless the user asks otherwise.
 - Never edit anything in `node_modules/`, including the framework itself. If a request can't be expressed with the definition vocabulary (see the modelling guide), stop, explain what is missing, offer a definition-only workaround if one exists, and let the user decide. Don't work around the framework.
-- Keep JSON files valid after every write where practical: the interface (`npx orchestration-studio open`) updates live as you edit.
+- Keep JSON files valid after every write where practical: the interface (`npm run open`) updates live as you edit.
 - Before reporting work as done, run:
   - `npx orchestration-studio validate`
   - `npx orchestration-studio test` (scenarios, plus custom `*.test.ts` files if the workspace has them; `--scenarios-only` skips those)

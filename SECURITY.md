@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately rather than in a public issue: <!-- TODO before publication: a security contact (email, or GitHub private vulnerability reporting) -->. Include the version (`npx orchestration-studio --version`), your platform, and steps to reproduce. You'll get an acknowledgement, and a fix or an explanation, as soon as practical.
+Please report security issues privately, never in a public issue: use GitHub's private vulnerability reporting at https://github.com/alokjkumar/orchestration-studio/security/advisories/new (the repository's **Security** tab, then **Report a vulnerability**). Include the version (`npx orchestration-studio --version`), your platform, and steps to reproduce. You'll get an acknowledgement, and a fix or an explanation, as soon as practical. Fixed vulnerabilities are disclosed in a GitHub security advisory and the changelog.
 
 ## Security model
 
@@ -17,4 +17,9 @@ Orchestration Studio is a local tool. It is designed so that opening a workspace
 
 ## Supported versions
 
-Security fixes are made for the latest release.
+Security fixes are made for the latest 1.x release. Upgrade with `npm install --save-dev --save-exact orchestration-studio@latest`.
+
+## Development and releases
+
+- Continuous integration runs untrusted pull requests, including from forks, with a read-only token and no secrets. It never uses `pull_request_target`.
+- Releases are published to npm through npm trusted publishing (OIDC) from a manually started workflow that needs the maintainer's approval. No npm token is stored in the repository. Published versions carry npm provenance (from 1.0.1; 1.0.0 is published manually by the maintainer).

@@ -1,0 +1,5 @@
+# Keep LF line endings on every platform, so builds, digests and byte comparisons match.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.tgz binary

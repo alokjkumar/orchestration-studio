@@ -1,0 +1,13 @@
+# Dependabot keeps the pinned GitHub Actions current (monthly, grouped into one pull request).
+# npm dependencies are deliberately not updated automatically: dependency changes are made
+# deliberately and reviewed (CONTRIBUTING.md). Dependabot security alerts for npm are enabled in
+# the repository settings and reported separately. Free on GitHub.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

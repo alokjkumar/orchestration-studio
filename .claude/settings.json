@@ -8,7 +8,18 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-docs-review.mjs\"",
             "timeout": 30,
-            "statusMessage": "Checking the documentation review before merging"
+            "statusMessage": "Checking the documentation review"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-docs-review.mjs\"",
+            "timeout": 30,
+            "statusMessage": "Checking the documentation review"
           }
         ]
       }

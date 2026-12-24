@@ -6,7 +6,7 @@ This repository is the Orchestration Studio **framework**: the engine, the brows
 
 ## Setup
 
-Node.js 20.11 or newer.
+Node.js 22.12 or newer (the 22, 24 and 26 release lines are tested in CI).
 
 ```sh
 npm ci                                            # install exact versions from package-lock.json
@@ -18,7 +18,8 @@ npm run simulate -- <scenario> [--system <dir>]   # run a scenario and print its
 npm run cli -- <command>                          # the orchestration-studio CLI, from source
 npm run build                                     # build the package into dist/
 npm pack                                          # build and pack orchestration-studio-<version>.tgz
-npm run test:acceptance                           # pack, install into a temporary workspace and test end to end
+npm run test:acceptance                           # pack, audit, install into a temporary workspace and test end to end
+npm run release:check -- --stage pre-tag          # the release gates (RELEASING.md)
 ```
 
 `npm run simulate` exits with 0 when the result meets the scenario's expectations, 1 when it doesn't, and 2 for usage, file or validation errors. The default system is `systems/transaction-processing`.
@@ -44,7 +45,9 @@ templates/         workspace scaffolding (workspace/), the starter system (start
 docs/              user guide, modelling guide and reference (shipped, version-stamped, in dist/docs)
 systems/           example systems; also the source of the packaged example templates
 tests/             framework tests (inline systems and frozen fixtures) and the generic system scenario test
-scripts/           simulate.ts, build-package.ts, audit-package.ts, baseline.ts, acceptance scripts
+scripts/           simulate.ts, build-package.ts, audit-package.ts, third-party.ts, baseline.ts, acceptance,
+                   release-check.ts, check-pr-description.mjs
+.github/           CI and release workflows, pull request and issue templates
 ```
 
 `CLAUDE.md` describes the architecture and the two kinds of test in detail.
@@ -60,31 +63,81 @@ Every change is made on a branch cut from `main`. The prefix says what kind of c
 | `fix/` | Bug fixes, in the framework or in a system | `fix/swimlane-label-overlap` |
 | `experiment/` | Technical experiments that may be thrown away | `experiment/elk-layout` |
 | `docs/` | Documentation only | `docs/pre-release-audit` |
+| `release/` | Preparing a release: version, changelog, release tooling | `release/1.0.0-preparation` |
 
 After the prefix, use a short, lower-case, hyphenated description. For a `system/` branch, start with the system's directory name.
 
 If a change spans categories, use the prefix of its main purpose, and keep framework and system changes in separate branches where practical. A `system/` branch should not need framework changes. If it does, the framework change goes first, on its own `feature/` branch.
 
-## Commits, merges and tags
+## Reporting issues
 
-- Before merging, run `npm test`, `npm run typecheck` and `npm run simulate` for the scenarios you changed. Also run `npm run build` if `web/`, `cli/`, `testing/`, `templates/` or `docs/` changed, and `npm run test:acceptance` if packaging, the CLI or the workspace file API changed (`ACCEPTANCE_DOCKER=1` adds Linux containers when Docker is running).
-- A change to the definition vocabulary or format needs a docs change (`docs/reference.md`, and `docs/modelling-guide.md` where relevant) and a `CHANGELOG.md` entry in the same branch.
-- **Review the documentation before every merge.** Check each document against the branch's changes (`git diff main...<branch>`): the README, `docs/` (user guide, modelling guide, reference), `CHANGELOG.md`, the workspace templates, the systems' `requirements.md`, and the contributor docs. Update any that no longer match. Then record the review as the branch's last commit, with a `Docs-Reviewed:` trailer saying what was checked and what was updated (or why nothing needed to be):
+- **Bugs and suggestions:** open an issue at https://github.com/alokjkumar/orchestration-studio/issues, using its template. Include the version (`npx orchestration-studio --version`), your platform, and a minimal definition if you can. Leave out anything confidential.
+- **Security problems:** report them privately, never in a public issue (see `SECURITY.md`).
+
+## Pull requests
+
+Every change reaches `main` through a pull request, including the maintainer's own.
+
+1. Fork the repository (or, with write access, push a branch), and cut a branch from `main` with the right prefix (above).
+2. Make the change. Keep it focused: no unrelated refactoring. Changes to the engine (`engine/`), the definition vocabulary or format, the interface (`web/`), dependencies or the workshop baseline need the maintainer's agreement first, so open an issue to discuss them.
+3. Run the checks:
+   - `npm test`, `npm run typecheck`, and `npm run simulate` for the scenarios you changed;
+   - also `npm run build` if `web/`, `cli/`, `testing/`, `templates/` or `docs/` changed;
+   - also `npm run test:acceptance` if packaging, the CLI or the workspace file API changed. `ACCEPTANCE_DOCKER=1` adds Linux containers when Docker is running.
+4. Review the documentation (see "Documentation review" below).
+5. Open the pull request and fill in its template, including **Documentation impact**.
+6. CI must pass. It runs the tests, the typecheck, the build and the package acceptance test on Linux, macOS and Windows with Node.js 22, 24 and 26, and checks that the description records the documentation impact. The maintainer reviews the change and its documentation, then merges with a merge commit.
+
+`experiment/` branches are not merged into `main` as they are. If an experiment succeeds, redo it properly on a `feature/` or `fix/` branch.
+
+A change to the definition vocabulary or format needs a docs change (`docs/reference.md`, and `docs/modelling-guide.md` where relevant) and a `CHANGELOG.md` entry in the same pull request. Any other user-visible change needs a `CHANGELOG.md` entry.
+
+### Documentation review
+
+Before raising a pull request, check each document against the branch's changes (`git diff main...HEAD` and the branch's commits). That means the README, `docs/` (user guide, modelling guide, reference), `CHANGELOG.md`, the workspace templates, the systems' `requirements.md`, and the contributor docs (this file, `RELEASING.md`, `CLAUDE.md`, `BACKLOG.md`, `SECURITY.md`). Update any that no longer match.
+
+Updating a document isn't required; a considered answer is. "No documentation change needed, because …" is a valid outcome. Record it:
+
+- **In the pull request**, in its "Documentation impact" section: the documents updated, or "No documentation change needed:" and the reason. A CI check (`docs-impact`) fails until the section is filled in.
+- **Optionally, as a commit**, which is how AI-assisted work records it, as the branch's last commit with a `Docs-Reviewed:` trailer:
   ```sh
-  git commit --allow-empty -m "Review documentation for <branch>" -m "Docs-Reviewed: <summary>"
+  git commit --allow-empty -m "Review documentation for <branch>" -m "Docs-Reviewed: <what was checked; what was updated, or why nothing needed to be>"
   ```
-  A Claude Code hook (`.claude/hooks/require-docs-review.mjs`, registered in `.claude/settings.json`) blocks any `git merge` that Claude Code runs when the branch has no such commit, or when files changed after it.
-- Merge into `main` with `git merge --no-ff`, using the message `Merge <branch>: <summary>`.
-- `experiment/` branches are not merged into `main` as they are. If an experiment succeeds, redo it properly on a `feature/` or `fix/` branch.
-- Nothing is pushed to a remote unless that is explicitly requested.
+
+What is enforced automatically, and what isn't:
+- **Automatic:**
+  - CI;
+  - the `docs-impact` check that the section is filled in;
+  - `tests/docs-consistency.test.ts`, which checks that the reference names every node type, operator, function and error code, that the user guide names every CLI command and option, and that the docs state the supported Node.js range;
+  - the package audit's link and version checks.
+- **Maintainer judgement:** whether the documentation is accurate, and whether a "no change needed" reason holds. A filled-in section or a trailer shows the question was answered, not that the answer is right.
+
+**For Claude Code.** A hook (`.claude/hooks/require-docs-review.mjs`, registered in `.claude/settings.json`) applies the `Docs-Reviewed:` commit to commands that Claude Code runs:
+- `gh pr create` and `gh pr ready` (and a GitHub MCP tool that creates a pull request) need a current review;
+- `git push` of a reviewed branch is denied when files changed after the review;
+- `git merge` of an unreviewed or stale branch is denied.
+
+A review is stale as soon as any file changes after it, so a branch changed after review needs a new review commit. The hook uses local git only, and it sees only Claude Code's own commands. It is a convenience, not an enforcement boundary.
+
+### Merging, and the main branch
+
+`main` is protected by a repository ruleset: changes go through a pull request, the `CI passed` and `Documentation impact recorded` checks are required, force pushes and deletion are blocked, and only merge commits are allowed (the `Merge <branch>: <summary>` convention). No approving review is required, so the sole maintainer can merge their own pull requests once CI passes. Pull requests from outside contributors are reviewed by the maintainer (requested automatically through `.github/CODEOWNERS`), and their CI runs only after the maintainer approves them.
+
+## Testing a package that isn't published
+
+To try a build in a workspace before it is published, pack it and point `init` at the file:
+
+```sh
+npm pack                                    # orchestration-studio-<version>.tgz
+PKG="$PWD/orchestration-studio-<version>.tgz"
+cd /somewhere/else
+npx --yes --package "$PKG" orchestration-studio init my-systems --package-spec "file:$PKG"
+cd my-systems && npm install && npm run open
+```
 
 ## Releases
 
-1. Update the version in `package.json` (and `package-lock.json`) and move the `CHANGELOG.md` "Unreleased" entries under the new version.
-2. Run the full check: `npm test`, `npm run typecheck`, `npm run build`, `npm run test:acceptance`. Record the platforms and Node versions it passed on, and keep the README's "Compatibility" section in step.
-3. `npm pack`, then review `npm pack --dry-run`: only `dist/`, `README.md`, `CHANGELOG.md`, `LICENSE` and `package.json`. `scripts/audit-package.ts` (run by the acceptance test) enforces this, checks that no machine paths or private system data are shipped, and checks the README's and docs' relative links.
-4. Merge, then tag the release commit `v<version>` (annotated).
-5. `package.json` stays `"private": true`, and nothing is published to npm, until a release is explicitly approved. `BACKLOG.md` ("Before publishing to npm") lists what changes at first publication.
+See `RELEASING.md`. In short: a `release/<version>` pull request updates the version and the changelog. The `pre-tag` release check and CI must pass before it merges. The merge commit on `main` is tagged, and publication to npm needs the maintainer's explicit approval.
 
 ## The customer-onboarding example (workshop baseline)
 

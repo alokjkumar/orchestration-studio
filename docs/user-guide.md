@@ -39,18 +39,20 @@ Run `init` in an existing directory, such as a repository you already have, and 
 | `--system <name>` | The first system's directory name. |
 | `--with-tests` | Adds vitest, for optional custom tests. |
 | `--git` | Runs `git init` (no remote is added). |
-| `--package-spec <spec>` | What to write as the dependency, e.g. `file:/path/to/orchestration-studio-<version>.tgz`. By default, the exact running version. |
+| `--package-spec <spec>` | What to write as the dependency instead of the exact running version, e.g. `file:../orchestration-studio-<version>.tgz` to test a package file that isn't published. |
 
 **Several systems.** Add a directory under `systems/`, by hand or by asking your assistant; it appears in the interface immediately. To add an example, run `npx orchestration-studio init --template <name>` in the workspace: it adds that system if `systems/<name>/` is free (`--system <other-name>` otherwise), and changes nothing else.
 
 **Versions.** The workspace pins one exact framework version in `package.json`. That version runs the CLI, the interface and the engine, and its documentation is installed with it, so your assistant always reads the docs that match. A copy of the CLI run from elsewhere hands the command to the workspace's own version.
 
-To upgrade, install the new package and test:
+To upgrade, install the new version (`latest`, or a specific version such as `1.2.0`) and test:
 
 ```sh
-npm install --save-dev --save-exact "file:/path/to/orchestration-studio-<version>.tgz"
+npm install --save-dev --save-exact orchestration-studio@latest
 npx orchestration-studio test
 ```
+
+The changelog in the source repository lists what changed in each version.
 
 **Version control.** The workspace is yours: commit `systems/` and the workspace files, and branch and review changes as you would any other project. `node_modules/` is ignored by the generated `.gitignore`.
 
@@ -59,7 +61,7 @@ npx orchestration-studio test
 Orchestration Studio is designed to be driven by an AI coding assistant, such as Claude Code, that can read and edit files in the workspace and run commands.
 
 1. Open the workspace in your assistant. `AGENTS.md` tells it what the workspace is, which files to change, and which commands to run before it reports back. It also links the installed modelling guide and reference. `CLAUDE.md` imports `AGENTS.md`, for Claude Code.
-2. Keep `npx orchestration-studio open` running, so you can watch the diagram change as the assistant edits.
+2. Keep `npm run open` running, so you can watch the diagram change as the assistant edits.
 3. Describe the change in business terms. For example: "Hold transactions over 5,000 for manual review", "Retry the stock check up to three times when it times out", or "Add a scenario where the payment is declined".
 4. The assistant edits `system.json`, `requirements.md` and `scenarios.json` (and `presentation.json` if the system has one), then runs `validate`, `test` and `simulate`. If the change needs something the definition format can't express, it should say so and offer alternatives instead of working around it.
 5. Review the diagram and the scenarios, ask for adjustments, and commit when you're happy.
@@ -70,7 +72,9 @@ You don't need to read or write JSON, but you can: everything is plain files.
 
 ## The interface
 
-`npx orchestration-studio open` serves the interface at `http://127.0.0.1:5173` (`--port <n>` for another port, `--no-browser` to not open a browser). It runs the simulation engine in your browser. The local server only supplies the workspace's system files; it has no simulation logic and saves nothing. Press Ctrl+C to stop it.
+`npm run open`, in the workspace, serves the interface on this computer and opens it in your browser. It runs `orchestration-studio open`, which you can also run as `npx orchestration-studio open` (for example in a repository whose `package.json` has no `open` script). The address is `127.0.0.1:5173` by default; `npm run open -- --port <n>` uses another port, and `--no-browser` doesn't open a browser.
+
+Open the interface from the browser that `open` starts, or by typing the address it prints. For your protection, the local server refuses requests that come from other websites, so a link to the address on another web page (a wiki, a chat message, a rendered README) shows "Forbidden" instead of the interface. It runs the simulation engine in your browser. The local server only supplies the workspace's system files; it has no simulation logic and saves nothing. Press Ctrl+C to stop it.
 
 ### Systems, scenarios and the diagram
 

@@ -25,17 +25,16 @@ Because the model is plain JSON with a fixed vocabulary, an AI assistant can edi
 
 ## Quickstart (about 5 minutes)
 
-You need Node.js 20.11 or newer, and npm. Until Orchestration Studio is published to npm, it is distributed as a package file, `orchestration-studio-<version>.tgz`.
+You need Node.js 22.12 or newer, and npm.
 
 ```sh
-PKG=/path/to/orchestration-studio-<version>.tgz
-npx --yes --package "$PKG" orchestration-studio init my-systems --template transaction-processing --package-spec "file:$PKG"
+npx orchestration-studio@latest init my-systems --template transaction-processing
 cd my-systems
 npm install
-npx orchestration-studio open
+npm run open
 ```
 
-`init` creates a **workspace**, a directory of your own, with one example system: transaction processing (account checks, balance, fraud scoring, compliance and a ledger). `open` starts the interface at http://127.0.0.1:5173.
+`init` creates a **workspace**, a directory of your own that pins the exact framework version it was created with, with one example system: transaction processing (account checks, balance, fraud scoring, compliance and a ledger). `npm run open` starts the interface on your computer and opens it in your browser. If no browser opens, open the address it prints (`127.0.0.1:5173` by default) yourself.
 
 1. In the **Scenario** picker, choose **high-fraud-risk**. The diagram highlights the path the transaction took, and the result is **pending_review** (`high_fraud_risk`).
 2. In the mocked responses, open **Score fraud risk** and change `riskScore` from 95 to 20. The simulation reruns immediately: the transaction now continues through compliance screening and is **accepted**.
@@ -75,7 +74,7 @@ A workspace is any directory with a `systems/` directory. Each system is one dir
 - **More systems.** Add a directory under `systems/` (or ask your assistant to); it appears in the interface immediately.
 - **`init` in an existing repository** only adds missing files. It never overwrites or merges anything.
 
-The [user guide](docs/user-guide.md) covers workspaces, upgrading, the interface and testing in detail.
+The [user guide](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/docs/user-guide.md) covers workspaces, upgrading, the interface and testing in detail.
 
 ## Commands
 
@@ -113,30 +112,32 @@ Orchestration Studio models behaviour at the level a product conversation needs.
 - State, requests and responses are flat records of primitive values. There are no lists and no iteration.
 - The interface is read-only: you change systems through their files (or your assistant), not by editing the diagram.
 
-The [reference](docs/reference.md) lists the full vocabulary and its limits. A request it can't express is reported as such, rather than worked around.
+The [reference](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/docs/reference.md) lists the full vocabulary and its limits. A request it can't express is reported as such, rather than worked around.
 
 ## Compatibility
 
-- **Node.js:** 20.11 or newer.
-- **Verified:** macOS on Apple silicon, with Node.js 20.20, 22.19 and 24.8, using the end-to-end package test (install, init, validate, test, open).
-- **Intended but not yet verified:** Linux and Windows. The code avoids platform-specific behaviour, but the end-to-end test has not been run there.
+- **Node.js:** 22.12 or newer (the 22, 24 and 26 release lines).
+- **Verified:** macOS on Apple silicon with Node.js 22, 24 and 26, using the end-to-end package test (install, init, validate, test, open).
+- **Intended but not yet verified:** Linux and Windows. Continuous integration runs the end-to-end package test on Linux, macOS and Windows with Node.js 22, 24 and 26; this section lists a platform as verified once it has passed there.
 - **Browsers:** current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more.
 
 ## Documentation
 
 | Document | For |
 |---|---|
-| [User guide](docs/user-guide.md) | Workspaces, working with an AI assistant, the interface, testing and every command. |
-| [Modelling guide](docs/modelling-guide.md) | How systems are modelled: principles, workflow and conventions. Your assistant reads it; it is worth reading yourself. |
-| [Reference](docs/reference.md) | The complete definition, scenario and result format, and the programmatic API. |
-| [Changelog](CHANGELOG.md) | Changes in each release. |
+| [User guide](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/docs/user-guide.md) | Workspaces, working with an AI assistant, the interface, testing and every command. |
+| [Modelling guide](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/docs/modelling-guide.md) | How systems are modelled: principles, workflow and conventions. Your assistant reads it; it is worth reading yourself. |
+| [Reference](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/docs/reference.md) | The complete definition, scenario and result format, and the programmatic API. |
+| [Changelog](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/CHANGELOG.md) | Changes in each release. |
 
 The guides are installed with the framework, matching its version: `npx orchestration-studio docs` shows where.
 
 ## Contributing
 
-To work on the framework itself, see `CONTRIBUTING.md` in the source repository.
+Orchestration Studio is developed in the open at [github.com/alokjkumar/orchestration-studio](https://github.com/alokjkumar/orchestration-studio). To report a bug or suggest a change, open an issue there. To work on the framework itself, see [CONTRIBUTING.md](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/CONTRIBUTING.md). Report security problems privately, as described in [SECURITY.md](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/SECURITY.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Alok Kumar
+[MIT](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/LICENSE) © 2026 Alok Kumar.
+
+The browser interface bundles third-party open-source packages (among them React, React Flow, dagre, Lucide and html-to-image) under the MIT, ISC and BSD-3-Clause licences. Their licence texts are installed with the package in `dist/web/THIRD-PARTY-LICENSES.md`.

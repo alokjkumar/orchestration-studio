@@ -1,0 +1,83 @@
+# Continuous integration: every pull request to main and every push to main.
+#
+# Cost: standard GitHub-hosted runners only (ubuntu-latest, windows-latest, macos-latest), which
+# are free for public repositories. No larger or self-hosted runners, no secrets, no deployments,
+# no schedules, and no artefacts except failure logs kept for 3 days. While the repository is
+# private (where minutes are metered, Windows x2 and macOS x10), only Linux runs automatically;
+# the full matrix runs on a manual "Run workflow" (workflow_dispatch).
+#
+# Security: runs with a read-only token and no secrets, so pull requests from forks are tested
+# safely. It never uses pull_request_target.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck, tests, build, simulate (Linux, Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run simulate -- high-fraud-risk --system transaction-processing
+
+  acceptance:
+    name: Package acceptance (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event.repository.private && github.event_name != 'workflow_dispatch') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        node: [22.x, 24.x, 26.x]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # Builds, packs and audits the tarball, then installs it into a separate temporary workspace
+      # and runs init, install, validate, test, simulate, the CLI hand-over and the local server's
+      # file API, live refresh and security checks (scripts/acceptance.ts).
+      - run: npm run test:acceptance
+
+  ci-ok:
+    # The single check that the main branch ruleset requires.
+    name: CI passed
+    if: always()
+    needs: [checks, acceptance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every job to have passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = "success" ] || exit 1; done

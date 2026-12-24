@@ -1,0 +1,36 @@
+# Checks that a pull request's description records its documentation impact (see
+# .github/PULL_REQUEST_TEMPLATE.md and CONTRIBUTING.md). This is supporting evidence only:
+# it shows that the question was answered, not that the documentation is accurate, which
+# remains the maintainer's judgement in review.
+#
+# Free (one short Linux job), no secrets, a read-only token, and safe for pull requests from
+# forks: the description is passed through an environment variable, never interpolated into a
+# script.
+name: Documentation impact
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docs-impact:
+    name: Documentation impact recorded
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check-pr-description.mjs
+          sparse-checkout-cone-mode: false
+      - name: Check the pull request description
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-description.mjs
