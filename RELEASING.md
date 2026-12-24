@@ -48,7 +48,7 @@ Versions follow [Semantic Versioning](https://semver.org/). For the definition f
 
 ## The first release (1.0.0)
 
-The first release also makes the repository public. Each gate below needs the maintainer's separate approval.
+Done on 2026-12-24; kept as a record of how the repository and the package were set up. The first release also made the repository public. Each gate below needed the maintainer's separate approval.
 
 1. **Prepare the public history.** The development repository's history contains material that stays private (design plans), so the public repository starts from a filtered copy. The original is kept unchanged, as a local archive with its pre-release tags `v0.1.0`–`v0.6.0`.
    - Clone the repository as a mirror, outside it: `git clone --mirror <archive> orchestration-studio-public.git`.
@@ -84,8 +84,9 @@ The first release also makes the repository public. Each gate below needs the ma
    npm publish "$(cat ../release-out/TARBALL)" --dry-run --access public
    npm publish "$(cat ../release-out/TARBALL)" --access public
    ```
+   npm takes a few minutes to process a new package. Meanwhile the package shows a placeholder version, `0.0.0-stage` ("Temporary package placeholder for staged publishing"), which stays in its version list; wait until `npm view orchestration-studio@<version>` answers before the check after publishing.
 7. **Secure future releases:**
-   - on npmjs.com, add the trusted publisher for the package: GitHub Actions, `alokjkumar/orchestration-studio`, workflow `release.yml`, environment `npm-publish`;
+   - on npmjs.com, add the trusted publisher for the package: GitHub Actions, `alokjkumar/orchestration-studio`, workflow `release.yml`, environment `npm-publish`. Under "Allowed actions", allow `npm publish` (the Release workflow runs it; `npm stage publish` alone would make it fail) and leave `npm dist-tag` off (the workflow never changes tags);
    - set publishing access to "Require two-factor authentication and disallow tokens";
    - from then on, publish only through the Release workflow (no npm tokens anywhere).
 8. Continue with steps 6 and 7 of "Every release".
