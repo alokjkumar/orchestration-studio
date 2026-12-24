@@ -1,6 +1,6 @@
 {
   "name": "orchestration-studio",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "private": true,
   "description": "AI-native prototyping harness for modelling and simulating system behaviour from declarative definitions.",
   "license": "MIT",

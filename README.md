@@ -12,8 +12,8 @@ Requires Node.js 20.11 or newer. Until it is published to npm, the package is di
 
 ```sh
 # Create a workspace (a new directory, or an existing repository: nothing is overwritten)
-npx --package ./orchestration-studio-1.0.0-rc.1.tgz orchestration-studio init my-systems \
-    --package-spec file:../orchestration-studio-1.0.0-rc.1.tgz
+npx --package ./orchestration-studio-1.0.0-rc.2.tgz orchestration-studio init my-systems \
+    --package-spec file:../orchestration-studio-1.0.0-rc.2.tgz
 cd my-systems
 npm install
 npx orchestration-studio open          # http://127.0.0.1:5173, live as you edit systems/
