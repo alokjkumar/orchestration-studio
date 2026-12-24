@@ -4,10 +4,11 @@
       "id": "check-budget",
       "label": "Check budget",
       "description": "Ask the Budget Service for the department's remaining budget and compare the claim with it.",
-      "nodes": ["get-budget", "check-budget-readable", "check-within-budget", "reject-budget-unavailable", "reject-over-budget"],
+      "nodes": ["get-budget", "route-budget", "check-within-budget"],
       "exits": [
-        { "to": "approve", "label": "Within budget" },
-        { "to": "rejected", "label": "Over budget or unavailable" }
+        { "to": "approved", "label": "Within budget" },
+        { "to": "rejected-over-budget", "label": "Over budget" },
+        { "to": "rejected-budget-unavailable", "label": "Budget unavailable" }
       ]
     }
   ]

@@ -4,7 +4,7 @@
   "description": "A starter system: approve an expense claim when the amount is positive and within the department's remaining budget. All services are mocked. Replace it with your own system.",
   "maxSteps": 30,
   "components": [
-    { "id": "expense-service", "label": "Expense Service", "description": "Receives expense claims and owns their status." },
+    { "id": "expense-service", "label": "Expense Service", "description": "Receives expense claims and decides on them." },
     { "id": "budget-service", "label": "Budget Service", "description": "Knows each department's remaining budget." }
   ],
   "operations": [
@@ -12,7 +12,7 @@
       "id": "getRemainingBudget",
       "component": "budget-service",
       "label": "Get remaining budget",
-      "description": "Returns status \"found\" or \"unavailable\". When found, remaining is the remaining budget in minor units (cents).",
+      "description": "Looks up the department's remaining budget.",
       "request": { "department": { "type": "string", "label": "Department" } },
       "response": { "status": { "found": { "label": "Found", "fields": { "remaining": { "type": "integer", "label": "Remaining budget (cents)" } } }, "unavailable": { "label": "Service unavailable" } } },
       "default": { "status": "found", "remaining": 50000 }
@@ -22,7 +22,7 @@
     "department": { "type": "string", "label": "Department", "default": "engineering" },
     "amount": { "type": "integer", "label": "Amount (cents)", "description": "The claimed amount in minor units. Must be positive.", "default": 12000 }
   },
-  "initialState": { "status": "received", "reason": null },
+  "initialState": { "approvedAmount": 0 },
   "nodes": [
     { "id": "receive-claim", "type": "trigger", "label": "Receive expense claim", "component": "expense-service", "next": "check-amount" },
     {
@@ -32,7 +32,7 @@
       "component": "expense-service",
       "condition": { "left": { "ref": "input.amount" }, "op": "gt", "right": { "value": 0 } },
       "onTrue": "get-budget",
-      "onFalse": "reject-invalid-amount"
+      "onFalse": "rejected-invalid-amount"
     },
     {
       "id": "get-budget",
@@ -42,16 +42,18 @@
       "target": "budget-service",
       "operation": "getRemainingBudget",
       "request": { "department": { "ref": "input.department" } },
-      "next": "check-budget-readable"
+      "next": "route-budget"
     },
     {
-      "id": "check-budget-readable",
+      "id": "route-budget",
       "type": "decision",
-      "label": "Remaining budget is a number?",
+      "label": "Budget found?",
       "component": "expense-service",
-      "condition": { "left": { "ref": "responses.getRemainingBudget.remaining" }, "op": "hasType", "right": { "value": "number" } },
-      "onTrue": "check-within-budget",
-      "onFalse": "reject-budget-unavailable"
+      "match": { "ref": "responses.getRemainingBudget.status" },
+      "cases": [
+        { "is": "found", "to": "check-within-budget", "label": "Found" },
+        { "is": "unavailable", "to": "rejected-budget-unavailable", "label": "Service unavailable" }
+      ]
     },
     {
       "id": "check-within-budget",
@@ -59,35 +61,19 @@
       "label": "Within remaining budget?",
       "component": "expense-service",
       "condition": { "left": { "ref": "input.amount" }, "op": "lte", "right": { "ref": "responses.getRemainingBudget.remaining" } },
-      "onTrue": "approve",
-      "onFalse": "reject-over-budget"
-    },
-    { "id": "approve", "type": "stateUpdate", "label": "Mark approved", "component": "expense-service", "set": { "status": { "value": "approved" } }, "next": "approved" },
-    { "id": "approved", "type": "outcome", "label": "Claim approved", "component": "expense-service", "result": "approved" },
-    {
-      "id": "reject-invalid-amount",
-      "type": "stateUpdate",
-      "label": "Reject: invalid amount",
-      "component": "expense-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "invalid_amount" } },
-      "next": "rejected"
+      "onTrue": "approved",
+      "onFalse": "rejected-over-budget"
     },
     {
-      "id": "reject-budget-unavailable",
-      "type": "stateUpdate",
-      "label": "Reject: budget unavailable",
+      "id": "approved",
+      "type": "outcome",
+      "label": "Claim approved",
       "component": "expense-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "budget_unavailable" } },
-      "next": "rejected"
+      "result": "approved",
+      "set": { "approvedAmount": { "ref": "input.amount" } }
     },
-    {
-      "id": "reject-over-budget",
-      "type": "stateUpdate",
-      "label": "Reject: over budget",
-      "component": "expense-service",
-      "set": { "status": { "value": "rejected" }, "reason": { "value": "over_budget" } },
-      "next": "rejected"
-    },
-    { "id": "rejected", "type": "outcome", "label": "Claim rejected", "component": "expense-service", "result": "rejected", "reason": { "ref": "state.reason" } }
+    { "id": "rejected-invalid-amount", "type": "outcome", "label": "Rejected: invalid amount", "component": "expense-service", "result": "rejected", "reason": { "value": "invalid_amount" } },
+    { "id": "rejected-budget-unavailable", "type": "outcome", "label": "Rejected: budget unavailable", "component": "expense-service", "result": "rejected", "reason": { "value": "budget_unavailable" } },
+    { "id": "rejected-over-budget", "type": "outcome", "label": "Rejected: over budget", "component": "expense-service", "result": "rejected", "reason": { "value": "over_budget" } }
   ]
 }

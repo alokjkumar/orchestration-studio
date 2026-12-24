@@ -22,8 +22,9 @@ describe(`${SYSTEM}`, () => {
 describe.each(scenarios.map((s) => [s.name, s] as const))(`${SYSTEM} invariants: %s`, (_name, scenario) => {
   const result = simulate(definition, scenario);
 
-  it("keeps the terminal status consistent with the outcome", () => {
+  it("records an approved amount only when the claim is approved", () => {
     if (result.status !== "completed") return;
-    expect(result.finalState?.status).toBe(result.outcome.result);
+    const approved = result.outcome.result === "approved";
+    expect(result.finalState?.approvedAmount).toBe(approved ? scenario.input?.amount : 0);
   });
 });
