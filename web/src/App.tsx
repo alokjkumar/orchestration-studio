@@ -600,13 +600,14 @@ export function App() {
     return (
       <div className="app app--presenter">
         {topbar}
-        <div className="presenter-banner-row">
-          <OutcomeBanner run={run} scenario={scenario} modified={modified} onReset={reset} canReset={current} extra={continuationBar(true)} />
-          {scenario?.description && current && <div className="presenter-scenario">{scenario.description}</div>}
-        </div>
         {noticeList}
         <main className="canvas" aria-label="Workflow diagram">
           {toolbar}
+          {/* The run's outcome and the scenario, read just above the diagram they describe. */}
+          <div className="presenter-banner-row">
+            <OutcomeBanner run={run} scenario={scenario} modified={modified} onReset={reset} canReset={current} extra={continuationBar(true)} />
+            {scenario?.description && current && <div className="presenter-scenario">{scenario.description}</div>}
+          </div>
           {staleBanner}
           {presentationNotice}
           <div className="canvas__body">
@@ -630,8 +631,6 @@ export function App() {
   return (
     <div className={`app ${leftOpen ? "" : "app--left-closed"} ${rightOpen ? "" : "app--right-closed"}`} style={panelStyle}>
       {topbar}
-
-      {scenario?.description && current && <div className="scenario-description">{scenario.description}</div>}
 
       {noticeList}
 
@@ -661,6 +660,7 @@ export function App() {
 
       <main className="canvas" aria-label="Workflow diagram">
         {toolbar}
+        {scenario?.description && current && <div className="scenario-description">{scenario.description}</div>}
         {staleBanner}
         {presentationNotice}
         <div className="canvas__body">
