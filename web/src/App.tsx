@@ -438,8 +438,12 @@ export function App() {
       <div className="status">
         {!presenter &&
           (entry?.system ? (
-            <span className="status__ok">
-              ● Valid · {entry.system.nodes.length} nodes · {entry.system.components.length} components
+            <span className="status__ok" title={`Valid: ${entry.system.nodes.length} nodes, ${entry.system.components.length} components`}>
+              ● Valid
+              <span className="status__counts">
+                {" "}
+                · {entry.system.nodes.length} nodes · {entry.system.components.length} components
+              </span>
               {entry.warnings.length > 0 && <span className="status__warn"> · ⚠ {entry.warnings.length} warning(s)</span>}
             </span>
           ) : (

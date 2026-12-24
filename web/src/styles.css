@@ -164,8 +164,9 @@ code,
 .topbar {
   grid-area: top;
   display: flex;
+  flex-wrap: wrap; /* a last resort: a second row rather than clipped controls */
   align-items: center;
-  gap: 18px;
+  gap: 8px 18px;
   padding: 10px 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -176,8 +177,12 @@ code,
   font-size: 15px;
   letter-spacing: -0.01em;
   margin-right: 6px;
+  white-space: nowrap;
 }
 
+.topbar > * {
+  flex-shrink: 0;
+}
 .picker {
   display: flex;
   align-items: center;
@@ -186,7 +191,9 @@ code,
   font-size: 13px;
 }
 .picker select {
-  min-width: 220px;
+  /* Scales with the window; long names truncate rather than crowd the top bar. */
+  width: clamp(160px, 15vw, 320px);
+  text-overflow: ellipsis;
   font-weight: 600;
   color: var(--text);
 }
@@ -200,6 +207,24 @@ code,
 .status {
   margin-left: auto;
   font-size: 13px;
+  white-space: nowrap;
+}
+/* Narrower windows: secondary top-bar detail moves into tooltips (brand and status). */
+@media (max-width: 1699px) {
+  .brand__workspace {
+    display: none;
+  }
+}
+@media (max-width: 1439px) {
+  .status__counts {
+    display: none;
+  }
+  .topbar {
+    column-gap: 14px;
+  }
+  .picker select {
+    width: 160px;
+  }
 }
 .status__ok {
   color: var(--ok);
@@ -325,6 +350,18 @@ textarea {
   padding: 6px 8px;
   background: var(--surface);
   min-width: 0;
+}
+/* Our own chevron, inset from the right edge (the native arrow sits tight against it). */
+select {
+  appearance: none;
+  padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+select:disabled {
+  opacity: 0.6;
 }
 input[aria-invalid="true"] {
   border-color: var(--danger);
@@ -923,7 +960,8 @@ textarea {
   color: var(--branch-false);
   border-color: var(--branch-false-border);
 }
-.wf-edge-label--executed {
+/* Two classes, so the executed look wins over the kind (true/false/exit) wherever it is declared. */
+.wf-edge-label.wf-edge-label--executed {
   background: var(--path);
   border-color: var(--path);
   color: var(--on-accent);
