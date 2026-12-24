@@ -29,13 +29,19 @@ export interface ScanResult {
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
 
 /**
- * Scan `systemsDir` (already resolved with realpath by the caller). Missing directory →
- * empty result. Entries are processed in sorted order so the result is deterministic.
+ * Scan `systemsDir` (the caller has checked that it is a real directory, not a symbolic
+ * link). Missing directory → empty result. Entries are processed in sorted order so the
+ * result is deterministic.
  */
-export async function scanSystems(systemsDir: string): Promise<ScanResult> {
+export async function scanSystems(givenDir: string): Promise<ScanResult> {
   const result: ScanResult = { files: {}, unreadable: {} };
+  let systemsDir: string;
   let entries;
   try {
+    // Resolved with the same realpath as each system directory below, so the containment
+    // check compares like with like. (On Windows, realpathSync and the native realpath can
+    // spell one path differently, e.g. a short name such as RUNNER~1 against its long form.)
+    systemsDir = await realpath(givenDir);
     entries = await readdir(systemsDir, { withFileTypes: true });
   } catch (err) {
     if (isCode(err, "ENOENT")) return result;
