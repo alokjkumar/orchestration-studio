@@ -1,10 +1,10 @@
 import { isNodeVisit } from "../../../engine/simulator";
-import type { ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry } from "../../../engine/types";
+import type { EvaluatedCondition, ScenarioDefinition, SimulationResult, SystemDefinition, TraceEntry, Transition } from "../../../engine/types";
 import type { Problem } from "../lib/discovery";
 import type { DraftProblem } from "../lib/runConfig";
 import { describeResponseSource, operationCallCounts } from "../lib/execution";
 import { NODE_TYPE_META, componentColor, formatValue, traceEntryMeta } from "../lib/format";
-import { BRANCH_LABELS, describeCondition, describeValue, nodeBranches, operatorSymbol } from "../lib/graph";
+import { describeCondition, describeValue, nodeBranches, operatorSymbol } from "../lib/graph";
 import type { Subprocess } from "../lib/presentation";
 
 export type RunState =
@@ -200,11 +200,24 @@ export function TraceDetail({
 }) {
   return (
     <>
-      {entry.nodeType === "decision" && (
+      {entry.nodeType === "decision" && entry.form === "binary" && (
         <span className="trace__detail mono">
-          {entry.left.ref ?? ""} <strong>{formatOperand(entry.left)}</strong> {operatorSymbol(entry.op)}{" "}
-          {entry.right.ref ? `${entry.right.ref} ` : ""}
-          <strong>{formatValue(entry.right.value)}</strong> → <strong className={`bool bool--${entry.result}`}>{String(entry.result)}</strong>
+          <EvaluatedConditionView condition={entry.condition} /> → <strong className={`bool bool--${entry.result}`}>{String(entry.result)}</strong>
+        </span>
+      )}
+      {entry.nodeType === "decision" && entry.form === "match" && (
+        <span className="trace__detail mono">
+          {entry.value.ref} = <strong>{entry.value.missing ? "(absent)" : formatValue(entry.value.value)}</strong>
+        </span>
+      )}
+      {entry.nodeType === "decision" && entry.form === "rules" && (
+        <span className="trace__detail mono trace__rules">
+          {entry.rules.map((rule) => (
+            <span key={rule.index} className="trace__rule">
+              rule {rule.index + 1}: <EvaluatedConditionView condition={rule.condition} /> →{" "}
+              <strong className={`bool bool--${rule.result}`}>{String(rule.result)}</strong>
+            </span>
+          ))}
         </span>
       )}
       {entry.nodeType === "service" && (
@@ -264,9 +277,72 @@ export function TraceDetail({
       ))}
       {entry.transition && entry.transition.via !== "next" && (
         <span className="trace__detail muted">
-          took <strong>{entry.transition.via === "onTrue" ? "true" : "false"}</strong> branch → {entry.transition.to}
+          took <strong>{describeBranch(entry.transition, system, entry.nodeId)}</strong> → {entry.transition.to}
         </span>
       )}
+    </>
+  );
+}
+
+/** The branch a transition took, in words: "true", "case “Already registered”", "otherwise", … */
+function describeBranch(transition: Transition, system: SystemDefinition, nodeId: string): string {
+  const node = system.nodes.find((n) => n.id === nodeId);
+  const branch = node ? nodeBranches(node).find((b) => b.via === transition.via && b.index === transition.index && b.to === transition.to) : undefined;
+  switch (transition.via) {
+    case "onTrue":
+      return "true branch";
+    case "onFalse":
+      return "false branch";
+    case "case":
+      return `case ${(transition.index ?? 0) + 1}${branch?.label ? ` “${branch.label}”` : ""}`;
+    case "rule":
+      return `rule ${(transition.index ?? 0) + 1}${branch?.label ? ` “${branch.label}”` : ""}`;
+    case "otherwise":
+      return branch?.label && branch.label !== "otherwise" ? `otherwise “${branch.label}”` : "otherwise";
+    case "retry":
+      return "retry";
+    default:
+      return transition.via;
+  }
+}
+
+/** An evaluated condition inline, with the parts skipped by short-circuiting greyed out. */
+export function EvaluatedConditionView({ condition }: { condition: EvaluatedCondition }) {
+  if (!condition.evaluated) {
+    return (
+      <span className="trace__skipped" title="Not evaluated: the result was already decided">
+        {describeCondition(condition.condition, true)}
+      </span>
+    );
+  }
+  if ("all" in condition || "any" in condition) {
+    const parts = "all" in condition ? condition.all : condition.any;
+    const word = "all" in condition ? " and " : " or ";
+    return (
+      <>
+        (
+        {parts.map((part, i) => (
+          <span key={i}>
+            {i > 0 ? word : ""}
+            <EvaluatedConditionView condition={part} />
+          </span>
+        ))}
+        )
+      </>
+    );
+  }
+  if ("not" in condition) {
+    return (
+      <>
+        not <EvaluatedConditionView condition={condition.not} />
+      </>
+    );
+  }
+  return (
+    <>
+      {condition.left.ref ?? ""} <strong>{formatOperand(condition.left)}</strong> {operatorSymbol(condition.op)}{" "}
+      {condition.right.ref ? `${condition.right.ref} ` : ""}
+      <strong>{formatValue(condition.right.value)}</strong>
     </>
   );
 }
@@ -330,13 +406,39 @@ export function NodeInspector({
               ))}
           </>
         )}
-        {node.type === "decision" && (
+        {node.type === "decision" && node.condition && (
           <>
             <Row k="Condition">
               <code>{describeCondition(node.condition)}</code>
             </Row>
             <Row k="If true">{node.onTrue}</Row>
             <Row k="If false">{node.onFalse}</Row>
+          </>
+        )}
+        {node.type === "decision" && node.match && (
+          <>
+            <Row k="Matches">
+              <code>{node.match.ref}</code>
+            </Row>
+            {nodeBranches(node).map((b) => (
+              <Row key={`${b.via}-${b.index ?? ""}`} k={b.via === "otherwise" ? "Otherwise" : `Case ${(b.index ?? 0) + 1}`}>
+                {b.label} → {b.to}
+              </Row>
+            ))}
+          </>
+        )}
+        {node.type === "decision" && node.rules && (
+          <>
+            {node.rules.map((rule, i) => (
+              <Row key={i} k={`Rule ${i + 1}`}>
+                {rule.label ? `${rule.label}: ` : ""}
+                <code>{describeCondition(rule.when)}</code> → {rule.to}
+              </Row>
+            ))}
+            <Row k="Otherwise">
+              {node.otherwise?.label ? `${node.otherwise.label} → ` : ""}
+              {node.otherwise?.to}
+            </Row>
           </>
         )}
         {node.type === "action" && (
@@ -522,10 +624,10 @@ export function SubprocessInspector({
   // Exits: every transition from a member to a non-member, grouped by target.
   const exits = new Map<string, Array<{ from: string; branch: string | null; taken: boolean }>>();
   for (const id of subprocess.nodes) {
-    for (const { via, to } of nodeBranches(nodes.get(id)!)) {
+    for (const { via, index, to, label } of nodeBranches(nodes.get(id)!)) {
       if (members.has(to)) continue;
-      const taken = !!result?.trace.some((e) => e.nodeId === id && e.transition?.via === via && e.transition.to === to);
-      exits.set(to, [...(exits.get(to) ?? []), { from: id, branch: BRANCH_LABELS[via], taken }]);
+      const taken = !!result?.trace.some((e) => e.nodeId === id && e.transition?.via === via && e.transition.index === index && e.transition.to === to);
+      exits.set(to, [...(exits.get(to) ?? []), { from: id, branch: label, taken }]);
     }
   }
   const isErrorHere = result?.status === "error" && !!result.error.nodeId && members.has(result.error.nodeId);

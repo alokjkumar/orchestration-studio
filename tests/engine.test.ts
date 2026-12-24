@@ -399,16 +399,13 @@ describe("execution trace content", () => {
   it("records resolved decision operands, result and selected transition", () => {
     expect(byId("check-funds")).toMatchObject({
       nodeType: "decision",
-      left: { ref: "state.availableBalance", value: 10000 },
-      op: "gte",
-      right: { ref: "input.amount", value: 2500 },
+      form: "binary",
+      condition: { evaluated: true, left: { ref: "state.availableBalance", value: 10000 }, op: "gte", right: { ref: "input.amount", value: 2500 }, result: true },
       result: true,
       transition: { via: "onTrue", to: "screen-compliance" },
     });
     expect(byId("check-currency")).toMatchObject({
-      left: { ref: "input.currency", value: "GBP" },
-      op: "in",
-      right: { value: ["GBP", "EUR", "USD"] },
+      condition: { left: { ref: "input.currency", value: "GBP" }, op: "in", right: { value: ["GBP", "EUR", "USD"] }, result: true },
       result: true,
     });
   });
@@ -484,15 +481,13 @@ describe("hasType operator", () => {
     const present = simulate(optionalFieldSystem("number"), { mocks: { lookup: { value: 7 } } });
     expect(present.trace.find((e) => e.nodeId === "check")).toMatchObject({
       nodeType: "decision",
-      left: { ref: "responses.lookup.value", value: 7, type: "number" },
-      op: "hasType",
-      right: { value: "number" },
+      condition: { left: { ref: "responses.lookup.value", value: 7, type: "number" }, op: "hasType", right: { value: "number" }, result: true },
       result: true,
       transition: { via: "onTrue", to: "yes" },
     });
     const missing = simulate(optionalFieldSystem("number"), { mocks: { lookup: {} } });
     expect(missing.trace.find((e) => e.nodeId === "check")).toMatchObject({
-      left: { ref: "responses.lookup.value", value: null, type: "missing" },
+      condition: { left: { ref: "responses.lookup.value", value: null, type: "missing" }, result: false },
       result: false,
     });
   });
@@ -515,7 +510,7 @@ describe("hasType operator", () => {
   it("adds a type only to hasType operands", () => {
     const result = simulate(minimalSystem(), {});
     const check = result.trace.find((e) => e.nodeId === "check");
-    expect(check?.nodeType === "decision" && "type" in check.left).toBe(false);
+    expect(check?.nodeType === "decision" && check.form === "binary" && "left" in check.condition && "type" in check.condition.left).toBe(false);
   });
 
   it("is never routed through compare()", () => {

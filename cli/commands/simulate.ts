@@ -10,7 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { validateScenarioFile, validateSystem } from "../../engine/schema";
 import { checkExpectations, simulate } from "../../engine/simulator";
-import type { Operand, ScenarioDefinition, SimulationResult, TraceEntry, ValidationIssue } from "../../engine/types";
+import type { EvaluatedCondition, Operand, ScenarioDefinition, SimulationResult, TraceEntry, ValidationIssue } from "../../engine/types";
 import { resolveWorkspace, WorkspaceError } from "../workspace/resolve";
 import { SYSTEM_DIR_NAME } from "../workspace/scan";
 import { listSystems } from "../../testing/index";
@@ -152,7 +152,17 @@ function printEntry(entry: TraceEntry): void {
       detail(`  → ${JSON.stringify(entry.response)} (${responseSourceText(entry)})`);
       break;
     case "decision":
-      detail(`${operand(entry.left)} ${entry.op} ${operand(entry.right)} → ${entry.result}`);
+      if (entry.form === "binary") {
+        for (const line of conditionLines(entry.condition)) detail(line);
+      } else if (entry.form === "match") {
+        detail(`match ${entry.value.ref} = ${entry.value.missing ? "(absent)" : fmt(entry.value.value)} → ${entry.matched === "otherwise" ? "otherwise" : `case ${entry.matched + 1}`}`);
+      } else {
+        for (const rule of entry.rules) {
+          detail(`rule ${rule.index + 1}:`);
+          for (const line of conditionLines(rule.condition)) detail(`  ${line}`);
+        }
+        if (entry.matched === "otherwise") detail("no rule applied → otherwise");
+      }
       break;
     case "action":
       detail(`${entry.action}(${entry.args.map(operand).join(", ")}) = ${entry.result} → state.${entry.assignTo}`);
@@ -171,6 +181,18 @@ function printEntry(entry: TraceEntry): void {
   }
   for (const c of entry.stateChanges) detail(`state.${c.key}: ${fmt(c.before)} → ${fmt(c.after)}`);
   if (entry.transition) detail(`${entry.transition.via} → ${entry.transition.to}`);
+}
+
+/** An evaluated condition, one comparison per line, indented by nesting; skipped parts are marked. */
+function conditionLines(c: EvaluatedCondition, depth = 0): string[] {
+  const pad = "  ".repeat(depth);
+  if (!c.evaluated) return [`${pad}(not evaluated)`];
+  if ("all" in c || "any" in c) {
+    const parts = "all" in c ? c.all : c.any;
+    return [`${pad}${"all" in c ? "all of" : "any of"} → ${c.result}`, ...parts.flatMap((p) => conditionLines(p, depth + 1))];
+  }
+  if ("not" in c) return [`${pad}not → ${c.result}`, ...conditionLines(c.not, depth + 1)];
+  return [`${pad}${operand(c.left)} ${c.op} ${operand(c.right)} → ${c.result}`];
 }
 
 function operand(o: Operand): string {

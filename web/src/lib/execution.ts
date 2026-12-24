@@ -42,7 +42,7 @@ export function mapExecution(result: SimulationResult): ExecutionOverlay {
     if (entry.nodeType === "resume") {
       resumptions.set(entry.nodeId, [...(resumptions.get(entry.nodeId) ?? []), { suspendedAt: entry.suspendedAtStep, resumedAt: entry.step, eventLabel: entry.event.label }]);
     }
-    if (entry.transition) executedEdges.add(edgeId(entry.nodeId, entry.transition.via, entry.transition.to));
+    if (entry.transition) executedEdges.add(edgeId(entry.nodeId, entry.transition.via, entry.transition.to, entry.transition.index));
   }
   const errorNodeId = result.status === "error" ? (result.error.nodeId ?? null) : null;
   const pathNodes = new Set(stepsByNode.keys());

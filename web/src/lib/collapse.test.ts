@@ -118,7 +118,7 @@ describe("presentOverlay (execution at both levels)", () => {
     const p = presentOverlay(overlay, collapsedAll);
     expect(p.executedEdges.has("compliance:exit:rejected")).toBe(true);
     const run = subprocessRun(subprocesses.find((s) => s.id === "compliance")!.nodes, overlay, graph);
-    expect(run.exitsTaken).toEqual([{ from: "reject-compliance-timeout", via: "next", to: "rejected" }]);
+    expect(run.exitsTaken).toEqual([{ from: "reject-compliance-timeout", via: "next", label: null, to: "rejected" }]);
     expect(run.ran).toEqual(["screen-compliance", "check-compliance-timeout", "reject-compliance-timeout"]);
   });
 

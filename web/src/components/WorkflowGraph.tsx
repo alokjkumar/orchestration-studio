@@ -214,7 +214,7 @@ export function WorkflowGraph(props: Props) {
   const edges = useMemo<RoutedFlowEdge[]>(() => {
     const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points, anchors, labelPosition }) => {
       const executed = active && lifted!.executedEdges.has(edge.id);
-      const label = edge.labelKind === "branch" && presenter ? (edge.via === "onTrue" ? "yes" : "no") : edge.label;
+      const label = edge.labelKind === "branch" && presenter && (edge.via === "onTrue" || edge.via === "onFalse") ? (edge.via === "onTrue" ? "yes" : "no") : edge.label;
       const labelClass = edge.labelKind === "exit" ? "exit" : edge.via === "onTrue" ? "true" : edge.via === "onFalse" ? "false" : "plain";
       const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : null;
       return {
@@ -480,7 +480,7 @@ function RunSummary({ run, total }: { run: SubprocessRun & { labelOf: (id: strin
       {run.exitsTaken.map((x, i) => (
         <div key={i}>
           left via {run.labelOf(x.from)}
-          {x.via !== "next" ? ` (${x.via === "onTrue" ? "true" : "false"})` : ""}
+          {x.via !== "next" && x.label ? ` (${x.label})` : ""}
         </div>
       ))}
     </div>

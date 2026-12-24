@@ -62,7 +62,7 @@ describe("suspension", () => {
     expect(result.trace.at(-1)).toMatchObject({ nodeType: "wait", event: { id: "approvalReceived" }, transition: null, step: 3 });
     expect(result.steps).toBe(3);
     expect(result.finalState).toEqual({ status: "received", reason: null, rounds: 0, approvalRef: null });
-    expect(result.checkpoint).toMatchObject({ version: 1, systemId: "async-flow", waitingAt: "await-approval", step: 3 });
+    expect(result.checkpoint).toMatchObject({ version: 2, systemId: "async-flow", waitingAt: "await-approval", step: 3 });
   });
 
   it("is expressible as a scenario expectation", () => {
@@ -234,7 +234,7 @@ describe("checkpoint integrity", () => {
 
   it("rejects a structurally malformed checkpoint", () => {
     expect(rejection(resume(system, null, approve())).code).toBe("INVALID_CHECKPOINT");
-    expect(tamper((cp) => (cp.version = 2)).code).toBe("INVALID_CHECKPOINT");
+    expect(tamper((cp) => (cp.version = 1)).code).toBe("INVALID_CHECKPOINT"); // format-1 checkpoints are never resumed
     expect(tamper((cp) => delete cp.trace).code).toBe("INVALID_CHECKPOINT");
     expect(tamper((cp) => (cp.extra = true)).code).toBe("INVALID_CHECKPOINT");
     const unsafe = JSON.parse(JSON.stringify(base).replace('"state":{', '"state":{"__proto__":{"x":1},'));

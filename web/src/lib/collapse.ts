@@ -110,7 +110,7 @@ export function presentGraph(graph: WorkflowGraph, subprocesses: readonly Subpro
     if (fromGroup && source === target) continue; // internal to a collapsed subprocess
     if (!fromGroup) {
       if (target === e.target) edges.push({ ...e, kind: "edge", labelKind: e.label ? "branch" : null, underlying: [e.id] });
-      else edges.push({ ...e, id: edgeId(e.source, e.via, target), target, kind: "entry", labelKind: e.label ? "branch" : null, underlying: [e.id] });
+      else edges.push({ ...e, id: edgeId(e.source, e.via, target, e.index), target, kind: "entry", labelKind: e.label ? "branch" : null, underlying: [e.id] });
       continue;
     }
     // Leaving a collapsed subprocess: one presented edge per distinct target. A collapsed
@@ -216,7 +216,7 @@ export interface SubprocessRun {
   /** Every step at which any member ran, ascending (repeat visits included). */
   steps: number[];
   /** Exits actually taken: which member left the subprocess, along which branch, to where. */
-  exitsTaken: Array<{ from: string; via: GraphEdge["via"]; to: string }>;
+  exitsTaken: Array<{ from: string; via: GraphEdge["via"]; label: string | null; to: string }>;
   /** The engine stopped with an error at this member. */
   errorAt: string | null;
   /** The run is suspended at this member (a wait node). */
@@ -231,7 +231,7 @@ export function subprocessRun(members: readonly string[], overlay: ExecutionOver
     steps: members.flatMap((id) => overlay.stepsByNode.get(id) ?? []).sort((a, b) => a - b),
     exitsTaken: graph.edges
       .filter((e) => inside.has(e.source) && !inside.has(e.target) && overlay.executedEdges.has(e.id))
-      .map((e) => ({ from: e.source, via: e.via, to: e.target })),
+      .map((e) => ({ from: e.source, via: e.via, label: e.label, to: e.target })),
     errorAt: overlay.errorNodeId && inside.has(overlay.errorNodeId) ? overlay.errorNodeId : null,
     waitingAt: overlay.waitingNodeId && inside.has(overlay.waitingNodeId) ? overlay.waitingNodeId : null,
   };

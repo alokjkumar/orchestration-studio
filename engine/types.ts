@@ -39,6 +39,14 @@ export type Operator = (typeof OPERATORS)[number];
 export type ActionName = (typeof ACTION_NAMES)[number];
 export type Primitive = z.output<typeof PrimitiveSchema>;
 export type ValueSource = { ref: string } | { value: Primitive };
+/** One comparison: { left, op, right }. For "in", right is a literal list. */
+export interface Comparison {
+  left: ValueSource;
+  op: Operator;
+  right: ValueSource | { value: Primitive[] };
+}
+/** A decision condition: a comparison, or a combination of conditions. */
+export type Condition = Comparison | { all: Condition[] } | { any: Condition[] } | { not: Condition };
 export type JsonValue = Primitive | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 
@@ -64,7 +72,8 @@ export interface ValidationIssue {
 }
 
 export interface ValidationWarning {
-  code: "UNREACHABLE_NODE";
+  /** UNREACHABLE_NODE: no path from the trigger. UNREACHABLE_BRANCH: a decision branch that can never be taken. */
+  code: "UNREACHABLE_NODE" | "UNREACHABLE_BRANCH";
   nodeId: string;
   message: string;
 }
@@ -84,10 +93,48 @@ export interface StateChange {
   after: Primitive;
 }
 
+/**
+ * The branch a transition belongs to:
+ * - "next": the single way on (trigger, service, stateUpdate, wait, resume);
+ * - "onTrue" / "onFalse": a binary decision;
+ * - "case" / "rule" (with `index`): a match case or a rule of a decision;
+ * - "otherwise": a match or rules decision when no case or rule applied;
+ * - "retry": a service node calling again (to itself).
+ */
+export type Via = "next" | "onTrue" | "onFalse" | "case" | "rule" | "otherwise" | "retry";
+
 export interface Transition {
-  via: "next" | "onTrue" | "onFalse";
+  via: Via;
   to: string;
+  /** For "case" and "rule": the 0-based position of the case or rule in the definition. */
+  index?: number;
 }
+
+/** A declared outgoing transition of a node (see nodeExits()). */
+export interface NodeExit {
+  via: Via;
+  to: string;
+  index?: number;
+  /** The label the definition gives this branch, if any. */
+  label?: string;
+  /** A match case: the values it matches. */
+  values?: Primitive[];
+  /** A match case for an absent value. */
+  missing?: true;
+  /** A rule: its condition. */
+  condition?: Condition;
+}
+
+/**
+ * A condition as it was evaluated, left to right. Parts skipped by short-circuiting
+ * are recorded as { evaluated: false, condition } so the trace still shows them.
+ */
+export type EvaluatedCondition =
+  | { evaluated: true; left: Operand; op: Operator; right: Operand; result: boolean }
+  | { evaluated: true; all: EvaluatedCondition[]; result: boolean }
+  | { evaluated: true; any: EvaluatedCondition[]; result: boolean }
+  | { evaluated: true; not: EvaluatedCondition; result: boolean }
+  | { evaluated: false; condition: Condition };
 
 /** A resolved value plus the reference it came from (absent for literals). */
 export interface Operand {
@@ -133,7 +180,20 @@ export type TraceEntry =
       /** The resolved request payload; only when the node declares a request. */
       request?: Record<string, Operand>;
     })
-  | (TraceEntryBase & { nodeType: "decision"; left: Operand; op: Operator; right: Operand; result: boolean })
+  /** A binary decision: the evaluated condition and its result (true: onTrue). */
+  | (TraceEntryBase & { nodeType: "decision"; form: "binary"; condition: EvaluatedCondition; result: boolean })
+  /**
+   * A match decision: the value matched (missing: true when the field was absent) and the
+   * index of the case taken, or "otherwise".
+   */
+  | (TraceEntryBase & { nodeType: "decision"; form: "match"; value: Operand & { missing?: true }; matched: number | "otherwise" })
+  /** A rules decision: each rule tried, in order, and the index of the rule taken, or "otherwise". */
+  | (TraceEntryBase & {
+      nodeType: "decision";
+      form: "rules";
+      rules: Array<{ index: number; condition: EvaluatedCondition; result: boolean }>;
+      matched: number | "otherwise";
+    })
   | (TraceEntryBase & { nodeType: "action"; action: ActionName; args: Operand[]; result: number; assignTo: string })
   | (TraceEntryBase & { nodeType: "stateUpdate" })
   /**
@@ -206,7 +266,7 @@ export interface Waiting {
  * Callers treat it as opaque and pass it back to resume() unchanged.
  */
 export interface Checkpoint {
-  version: 1;
+  version: 2;
   systemId: string;
   /** Canonical JSON of the validated definition the run was started with (staleness check). */
   definition: string;

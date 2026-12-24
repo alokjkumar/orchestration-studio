@@ -6,6 +6,8 @@
 import {
   CheckpointSchema,
   checkFieldValue,
+  decisionForm,
+  matchDomain,
   checkMock,
   findResponseField,
   joinPath,
@@ -22,6 +24,8 @@ import type {
   ActionName,
   Checkpoint,
   ComponentRef,
+  Condition,
+  EvaluatedCondition,
   DeliveredEvent,
   EventDeclaration,
   ErrorCode,
@@ -371,7 +375,7 @@ function reject(rejection: SimulationError): ResumeResult {
 
 function checkpointOf(run: Run): Checkpoint {
   return structuredClone({
-    version: 1,
+    version: 2,
     systemId: run.system.id,
     definition: run.definition,
     run: { input: run.ctx.input, mocks: run.ctx.mocks, maxSteps: run.maxSteps },
@@ -424,6 +428,8 @@ function checkEvent(system: SystemDefinition, waitNode: NodeOfType<"wait">, raw:
       issues.push({ path: `payload.${key}`, message: `required payload field "${key}" (${field.label}) is missing` });
     } else if (!matchesInputType(payload[key], field.type)) {
       issues.push({ path: `payload.${key}`, message: `expected ${field.type}, got ${JSON.stringify(payload[key])}` });
+    } else if (field.values && !field.values.some((allowed) => allowed === payload[key])) {
+      issues.push({ path: `payload.${key}`, message: `${JSON.stringify(payload[key])} is not one of: ${field.values.map((v) => JSON.stringify(v)).join(", ")}` });
     } else {
       value[key] = payload[key] as Primitive;
     }
@@ -544,23 +550,8 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
     case "service":
       return { ...common, ...executeService(node, ctx), stateChanges: [], transition: { via: "next", to: node.next } };
 
-    case "decision": {
-      const { op } = node.condition;
-      // "hasType" inspects the left reference without requiring it to exist or be primitive.
-      const left = op === "hasType" ? resolveTypedOperand(node.condition.left, ctx) : resolveOperand(node.condition.left, ctx);
-      const right = resolveOperand(node.condition.right, ctx);
-      const result = op === "hasType" ? left.type === right.value : compare(op, left.value, right.value);
-      return {
-        ...common,
-        nodeType: "decision",
-        left,
-        op: node.condition.op,
-        right,
-        result,
-        stateChanges: [],
-        transition: result ? { via: "onTrue", to: node.onTrue } : { via: "onFalse", to: node.onFalse },
-      };
-    }
+    case "decision":
+      return { ...common, ...executeDecision(node, ctx), stateChanges: [] };
 
     case "action": {
       const args = node.args.map((source) => resolveOperand(source, ctx));
@@ -628,6 +619,106 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
       return { ...common, nodeType: "outcome", result: node.result, reason, stateChanges: [], transition: null };
     }
   }
+}
+
+function executeDecision(node: NodeOfType<"decision">, ctx: Context) {
+  switch (decisionForm(node)) {
+    case "binary": {
+      const condition = evaluateCondition(node.condition!, ctx);
+      return {
+        nodeType: "decision" as const,
+        form: "binary" as const,
+        condition,
+        result: condition.result,
+        transition: condition.result ? { via: "onTrue" as const, to: node.onTrue! } : { via: "onFalse" as const, to: node.onFalse! },
+      };
+    }
+    case "match": {
+      const ref = node.match!.ref;
+      const found = lookupReference(ref, ctx);
+      const cases = node.cases!;
+      let matched: number | "otherwise";
+      let value: Operand & { missing?: true };
+      if (!found.exists) {
+        // Absent is never a value. Only an optional field may be absent (validation makes
+        // sure a "missing" case or "otherwise" handles it); anything else is a modelling error.
+        const missingCase = cases.findIndex((c) => c.missing);
+        if (missingCase < 0 && !matchDomain(ctx.system, ref).mayBeMissing) resolveReference(ref, ctx); // throws, explaining why
+        matched = missingCase >= 0 ? missingCase : "otherwise";
+        value = { ref, value: null, missing: true };
+      } else {
+        const resolved = resolveReference(ref, ctx);
+        value = { ref, value: resolved };
+        const index = cases.findIndex((c) => !c.missing && (Array.isArray(c.is) ? c.is : [c.is]).some((v) => v === resolved));
+        matched = index >= 0 ? index : "otherwise";
+      }
+      if (matched === "otherwise" && !node.otherwise) {
+        // Unreachable for a valid definition with contract-checked data; kept as a guard.
+        throw new RunError("INVALID_REFERENCE", `No case of "${node.label}" matches ${describeOperand(value)}, and it has no "otherwise".`);
+      }
+      return {
+        nodeType: "decision" as const,
+        form: "match" as const,
+        value,
+        matched,
+        transition: matched === "otherwise" ? { via: "otherwise" as const, to: node.otherwise!.to } : { via: "case" as const, to: cases[matched]!.to, index: matched },
+      };
+    }
+    case "rules": {
+      const tried: Array<{ index: number; condition: EvaluatedCondition; result: boolean }> = [];
+      let matched: number | "otherwise" = "otherwise";
+      for (const [index, rule] of node.rules!.entries()) {
+        const condition = evaluateCondition(rule.when, ctx);
+        tried.push({ index, condition, result: condition.result });
+        if (condition.result) {
+          matched = index;
+          break;
+        }
+      }
+      return {
+        nodeType: "decision" as const,
+        form: "rules" as const,
+        rules: tried,
+        matched,
+        transition:
+          matched === "otherwise" ? { via: "otherwise" as const, to: node.otherwise!.to } : { via: "rule" as const, to: node.rules![matched]!.to, index: matched },
+      };
+    }
+  }
+}
+
+/**
+ * Evaluate a condition left to right. "all" stops at the first false part and "any" at
+ * the first true part; the parts not evaluated are recorded as such, so a later part may
+ * safely read something an earlier part checked (e.g. a field present only for one status).
+ */
+function evaluateCondition(condition: Condition, ctx: Context): EvaluatedCondition & { evaluated: true } {
+  if ("all" in condition || "any" in condition) {
+    const isAll = "all" in condition;
+    const parts = isAll ? condition.all : condition.any;
+    const evaluated: EvaluatedCondition[] = [];
+    let result = isAll;
+    for (const part of parts) {
+      if (result !== isAll) {
+        evaluated.push({ evaluated: false, condition: part });
+        continue;
+      }
+      const e = evaluateCondition(part, ctx);
+      evaluated.push(e);
+      if (e.result !== isAll) result = e.result;
+    }
+    return isAll ? { evaluated: true, all: evaluated, result } : { evaluated: true, any: evaluated, result };
+  }
+  if ("not" in condition) {
+    const inner = evaluateCondition(condition.not, ctx);
+    return { evaluated: true, not: inner, result: !inner.result };
+  }
+  const { op } = condition;
+  // "hasType" inspects the left reference without requiring it to exist or be primitive.
+  const left = op === "hasType" ? resolveTypedOperand(condition.left, ctx) : resolveOperand(condition.left, ctx);
+  const right = resolveOperand(condition.right, ctx);
+  const result = op === "hasType" ? left.type === right.value : compare(op, left.value, right.value);
+  return { evaluated: true, left, op, right, result };
 }
 
 function executeService(node: NodeOfType<"service">, ctx: Context) {

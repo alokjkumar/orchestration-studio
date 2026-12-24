@@ -9,8 +9,12 @@
  */
 import { z } from "zod";
 import type {
+  Comparison,
+  Condition,
   Node,
+  NodeExit,
   NodeOfType,
+  Primitive,
   ScenarioDefinition,
   SystemDefinition,
   ValidationIssue,
@@ -113,7 +117,7 @@ const MockSchema = z
 // Nodes
 // ---------------------------------------------------------------------------
 
-const ConditionSchema = z
+const ComparisonSchema = z
   .strictObject({
     left: ValueSourceSchema,
     op: z.enum(OPERATORS, { error: (iss) => `unsupported operator ${JSON.stringify(iss.input)}; expected one of: ${OPERATORS.join(", ")}` }),
@@ -145,6 +149,59 @@ const ConditionSchema = z
     }
   });
 
+/** At most this many levels of all/any/not around a comparison, and this many comparisons. */
+export const MAX_CONDITION_DEPTH = 3;
+export const MAX_CONDITION_COMPARISONS = 10;
+
+const CONDITION_FORMS = 'a condition is a comparison { "left", "op", "right" }, or { "all": [<condition>, ...] }, { "any": [<condition>, ...] } or { "not": <condition> }';
+
+/**
+ * A condition: one comparison, or a combination with "all" (and), "any" (or) or "not".
+ * One object with optional keys, checked for exactly one form, so that a mistake deep
+ * inside a combination is reported at its own location.
+ */
+const ConditionSchema: z.ZodType<Condition> = z.lazy(() =>
+  z
+    .strictObject({
+      left: z.unknown().optional(),
+      op: z.unknown().optional(),
+      right: z.unknown().optional(),
+      all: z.array(ConditionSchema).min(2, '"all" needs at least two conditions').optional(),
+      any: z.array(ConditionSchema).min(2, '"any" needs at least two conditions').optional(),
+      not: ConditionSchema.optional(),
+    })
+    .superRefine((raw, ctx) => {
+      const comparison = raw.left !== undefined || raw.op !== undefined || raw.right !== undefined;
+      const forms = [comparison, raw.all !== undefined, raw.any !== undefined, raw.not !== undefined].filter(Boolean).length;
+      if (forms !== 1) {
+        ctx.addIssue({ code: "custom", message: forms === 0 ? `empty condition; ${CONDITION_FORMS}` : `mixes several forms; ${CONDITION_FORMS}` });
+        return;
+      }
+      if (!comparison) return;
+      const parsed = ComparisonSchema.safeParse({ left: raw.left, op: raw.op, right: raw.right });
+      if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+    }),
+) as unknown as z.ZodType<Condition>;
+
+const CaseSchema = z
+  .strictObject({
+    /** The value (or any of the values) this case matches. */
+    is: z.union([PrimitiveSchema, z.array(PrimitiveSchema).min(1, "must list at least one value")]).optional(),
+    /** Matches when the value is absent (an optional field that was not sent). */
+    missing: z.literal(true).optional(),
+    to: Identifier,
+    label: Label.optional(),
+  })
+  .superRefine((c, ctx) => {
+    if ((c.is === undefined) === (c.missing === undefined)) {
+      ctx.addIssue({ code: "custom", message: 'a case needs exactly one of "is" (a value or list of values) and "missing": true' });
+    }
+  });
+
+const RuleSchema = z.strictObject({ when: ConditionSchema, to: Identifier, label: Label.optional() });
+
+const OtherwiseSchema = z.strictObject({ to: Identifier, label: Label.optional() });
+
 const nodeBase = {
   id: Identifier,
   label: Label,
@@ -167,13 +224,50 @@ const ServiceNodeSchema = z.strictObject({
   next: Identifier,
 });
 
-const DecisionNodeSchema = z.strictObject({
-  ...nodeBase,
-  type: z.literal("decision"),
-  condition: ConditionSchema,
-  onTrue: Identifier,
-  onFalse: Identifier,
-});
+/**
+ * A decision in one of three forms:
+ * - binary: "condition" + "onTrue" / "onFalse";
+ * - match:  "match" (a reference) + "cases" (+ "otherwise" unless the cases cover every
+ *           declared value): routes on one value;
+ * - rules:  "rules" (first true "when" wins) + "otherwise".
+ */
+const DecisionNodeSchema = z
+  .strictObject({
+    ...nodeBase,
+    type: z.literal("decision"),
+    condition: ConditionSchema.optional(),
+    onTrue: Identifier.optional(),
+    onFalse: Identifier.optional(),
+    match: RefSource.optional(),
+    cases: z.array(CaseSchema).min(1, "must list at least one case").optional(),
+    rules: z.array(RuleSchema).min(1, "must list at least one rule").optional(),
+    otherwise: OtherwiseSchema.optional(),
+  })
+  .superRefine((node, ctx) => {
+    const binary = node.condition !== undefined || node.onTrue !== undefined || node.onFalse !== undefined;
+    const match = node.match !== undefined || node.cases !== undefined;
+    const rules = node.rules !== undefined;
+    const forms = [binary, match, rules].filter(Boolean).length;
+    const FORMS = 'a decision has "condition" with "onTrue" and "onFalse", or "match" with "cases", or "rules" with "otherwise"';
+    if (forms !== 1) {
+      ctx.addIssue({ code: "custom", message: forms === 0 ? `missing its branching; ${FORMS}` : `mixes several forms; ${FORMS}` });
+      return;
+    }
+    const need = (key: string, present: boolean) => {
+      if (!present) ctx.addIssue({ code: "custom", path: [key], message: `is required (${FORMS})` });
+    };
+    if (binary) {
+      need("condition", node.condition !== undefined);
+      need("onTrue", node.onTrue !== undefined);
+      need("onFalse", node.onFalse !== undefined);
+      if (node.otherwise) ctx.addIssue({ code: "custom", path: ["otherwise"], message: 'a binary decision uses "onTrue" and "onFalse", not "otherwise"' });
+    }
+    if (match) {
+      need("match", node.match !== undefined);
+      need("cases", node.cases !== undefined);
+    }
+    if (rules) need("otherwise", node.otherwise !== undefined);
+  });
 
 const ActionNodeSchema = z.strictObject({
   ...nodeBase,
@@ -434,7 +528,7 @@ export function validateSystem(raw: unknown): SystemValidationResult {
   const errors = checkSystemSemantics(system);
   if (errors.length > 0) return { ok: false, errors, warnings: [] };
 
-  return { ok: true, system, warnings: findUnreachableNodes(system) };
+  return { ok: true, system, warnings: [...findUnreachableNodes(system), ...findUnreachableBranches(system)] };
 }
 
 export type ScenarioValidationResult =
@@ -699,27 +793,96 @@ export function findForbiddenKeys(value: unknown, path = ""): ValidationIssue[] 
 }
 
 /** Target node ids of a node's outgoing transitions, in definition order (decision: onTrue, onFalse). */
-export function nodeTransitions(node: Node): string[] {
+/** The form of a validated decision node. */
+export function decisionForm(node: NodeOfType<"decision">): "binary" | "match" | "rules" {
+  if (node.rules) return "rules";
+  if (node.match) return "match";
+  return "binary";
+}
+
+/**
+ * A node's outgoing transitions, in definition order, each with the branch it belongs to
+ * (`via`, plus `index` for a case or rule) and the label the definition gives it, if any.
+ */
+export function nodeExits(node: Node): NodeExit[] {
   switch (node.type) {
     case "decision":
-      return [node.onTrue, node.onFalse];
+      switch (decisionForm(node)) {
+        case "binary":
+          return [
+            { via: "onTrue", to: node.onTrue! },
+            { via: "onFalse", to: node.onFalse! },
+          ];
+        case "match":
+          return [
+            ...node.cases!.map((c, index): NodeExit => ({
+              via: "case",
+              index,
+              to: c.to,
+              ...(c.label ? { label: c.label } : {}),
+              ...(c.missing ? { missing: true } : { values: Array.isArray(c.is) ? c.is : [c.is as Primitive] }),
+            })),
+            ...(node.otherwise ? [{ via: "otherwise" as const, to: node.otherwise.to, ...(node.otherwise.label ? { label: node.otherwise.label } : {}) }] : []),
+          ];
+        case "rules":
+          return [
+            ...node.rules!.map((r, index): NodeExit => ({ via: "rule", index, to: r.to, ...(r.label ? { label: r.label } : {}), condition: r.when })),
+            { via: "otherwise", to: node.otherwise!.to, ...(node.otherwise!.label ? { label: node.otherwise!.label } : {}) },
+          ];
+      }
+    // eslint-disable-next-line no-fallthrough
     case "outcome":
       return [];
     default:
-      return [node.next];
+      return [{ via: "next", to: node.next }];
   }
+}
+
+/** Target node ids of a node's outgoing transitions, in definition order (see nodeExits). */
+export function nodeTransitions(node: Node): string[] {
+  return nodeExits(node).map((exit) => exit.to);
+}
+
+/** Every comparison in a condition, with its location relative to the condition. */
+export function conditionComparisons(condition: Condition, where = ""): Array<{ where: string; comparison: Comparison }> {
+  const at = (suffix: string) => (where ? `${where}.${suffix}` : suffix);
+  if ("all" in condition) return condition.all.flatMap((c, i) => conditionComparisons(c, at(`all[${i}]`)));
+  if ("any" in condition) return condition.any.flatMap((c, i) => conditionComparisons(c, at(`any[${i}]`)));
+  if ("not" in condition) return conditionComparisons(condition.not, at("not"));
+  return [{ where, comparison: condition }];
+}
+
+function conditionDepth(condition: Condition): number {
+  if ("all" in condition) return 1 + Math.max(...condition.all.map(conditionDepth));
+  if ("any" in condition) return 1 + Math.max(...condition.any.map(conditionDepth));
+  if ("not" in condition) return 1 + conditionDepth(condition.not);
+  return 0;
+}
+
+/** The value sources a condition reads (the right side of "in" is a literal list and reads nothing). */
+function conditionValueSources(condition: Condition, where: string): Array<{ where: string; source: ValueSource }> {
+  return conditionComparisons(condition, where).flatMap(({ where: at, comparison }) => {
+    const out: Array<{ where: string; source: ValueSource }> = [{ where: `${at}.left`, source: comparison.left }];
+    if ("ref" in comparison.right) out.push({ where: `${at}.right`, source: comparison.right });
+    return out;
+  });
+}
+
+/** The conditions of a decision node, with their locations. */
+function decisionConditions(node: NodeOfType<"decision">): Array<{ where: string; condition: Condition }> {
+  if (node.condition) return [{ where: "condition", condition: node.condition }];
+  return (node.rules ?? []).map((rule, i) => ({ where: `rules[${i}].when`, condition: rule.when }));
 }
 
 function nodeValueSources(node: Node): Array<{ where: string; source: ValueSource }> {
   switch (node.type) {
     case "service":
       return Object.entries(node.request ?? {}).map(([field, source]) => ({ where: `request.${field}`, source }));
-    case "decision": {
-      const out: Array<{ where: string; source: ValueSource }> = [{ where: "condition.left", source: node.condition.left }];
-      const right = node.condition.right;
-      if ("ref" in right) out.push({ where: "condition.right", source: right });
-      return out;
-    }
+    case "decision":
+      return [
+        ...(node.match ? [{ where: "match", source: node.match }] : []),
+        ...decisionConditions(node).flatMap(({ where, condition }) => conditionValueSources(condition, where)),
+      ];
     case "action":
       return node.args.map((source, i) => ({ where: `args[${i}]`, source }));
     case "stateUpdate":
@@ -807,6 +970,18 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
         break;
       case "wait":
         if (!events.has(node.event)) add(`${at}.event`, `unknown event "${node.event}"`);
+        break;
+      case "decision":
+        for (const { where, condition } of decisionConditions(node)) {
+          if (conditionDepth(condition) > MAX_CONDITION_DEPTH) {
+            add(`${at}.${where}`, `nests "all", "any" and "not" more than ${MAX_CONDITION_DEPTH} levels deep; split it into several decisions`);
+          }
+          const comparisons = conditionComparisons(condition).length;
+          if (comparisons > MAX_CONDITION_COMPARISONS) {
+            add(`${at}.${where}`, `has ${comparisons} comparisons; at most ${MAX_CONDITION_COMPARISONS} are allowed in one condition`);
+          }
+        }
+        if (node.match) checkMatch(system, node, at, add);
         break;
       default:
         break;
@@ -910,6 +1085,92 @@ function checkRequestContract(
   }
 }
 
+/**
+ * What is known before the run about a matched value: the values it can take (null if
+ * any value of its type is possible), its type, and whether it can be absent. Absent is
+ * never one of the values: only an optional response field can be absent. A field that
+ * belongs to some statuses only is not "absent" when read under another status: that is
+ * an INVALID_REFERENCE, a modelling error.
+ */
+export function matchDomain(system: SystemDefinition, ref: string): { values: Primitive[] | null; type: (typeof INPUT_TYPES)[number] | null; mayBeMissing: boolean } {
+  const [scope, first, second] = ref.split(".");
+  const fromSpec = (spec: { type: (typeof INPUT_TYPES)[number]; values?: Primitive[] }, optional: boolean) => ({
+    values: spec.values ?? (spec.type === "boolean" ? [true, false] : null),
+    type: spec.type,
+    mayBeMissing: optional,
+  });
+  if (scope === "input" && Object.hasOwn(system.input, first!)) return fromSpec(system.input[first!]!, false);
+  if (scope === "events") {
+    const field = system.events.find((e) => e.id === first)?.payload[second ?? ""];
+    if (field) return fromSpec(field, false);
+  }
+  if (scope === "responses") {
+    const op = system.operations.find((o) => o.id === first);
+    const found = op && second !== undefined ? findResponseField(op, second) : undefined;
+    if (found) return fromSpec(found.spec, found.spec.optional === true);
+  }
+  return { values: null, type: null, mayBeMissing: false };
+}
+
+/**
+ * A match must be exhaustive: either "otherwise", or a case for every declared value
+ * (and, for an optional field, a "missing" case). Case values must be declared values
+ * of the right type, and each value may appear in one case only.
+ */
+function checkMatch(system: SystemDefinition, node: NodeOfType<"decision">, at: string, add: (path: string, message: string) => void): void {
+  const ref = node.match!.ref;
+  const domain = matchDomain(system, ref);
+  const covered = new Map<string, number>();
+  let missingCase = -1;
+  node.cases!.forEach((c, i) => {
+    const where = `${at}.cases[${i}]`;
+    if (c.missing) {
+      if (!domain.mayBeMissing) add(`${where}.missing`, `"${ref}" is always present, so a "missing" case can never match`);
+      else if (missingCase >= 0) add(`${where}.missing`, `the absent value is already handled by cases[${missingCase}]`);
+      missingCase = i;
+      return;
+    }
+    const values = Array.isArray(c.is) ? c.is : [c.is as Primitive];
+    values.forEach((value, j) => {
+      const loc = Array.isArray(c.is) ? `${where}.is[${j}]` : `${where}.is`;
+      const key = JSON.stringify(value);
+      if (domain.values && !domain.values.some((v) => v === value)) {
+        add(loc, `${key} is not a declared value of "${ref}"; expected one of: ${domain.values.map((v) => JSON.stringify(v)).join(", ")}`);
+      } else if (!domain.values && domain.type && !matchesInputType(value, domain.type) && !(domain.type === "integer" && typeof value === "number")) {
+        add(loc, `${key} is not a ${domain.type}, the type of "${ref}"`);
+      }
+      if (covered.has(key)) add(loc, `${key} is already handled by cases[${covered.get(key)}]`);
+      else covered.set(key, i);
+    });
+  });
+  if (node.otherwise) return;
+  if (!domain.values) {
+    add(`${at}.otherwise`, `is required: "${ref}" has no declared set of values, so the cases cannot cover every value`);
+    return;
+  }
+  const uncovered = domain.values.filter((v) => !covered.has(JSON.stringify(v)));
+  if (uncovered.length > 0) {
+    add(`${at}.cases`, `do not handle ${uncovered.map((v) => JSON.stringify(v)).join(", ")} of "${ref}"; add a case for ${uncovered.length === 1 ? "it" : "each"}, or "otherwise"`);
+  }
+  if (domain.mayBeMissing && missingCase < 0) {
+    add(`${at}.cases`, `do not handle an absent "${ref}" (the field is optional); add { "missing": true, "to": ... }, or "otherwise"`);
+  }
+}
+
+/** Branches that can never be taken: an "otherwise" after cases that cover every possible value. */
+function findUnreachableBranches(system: SystemDefinition): ValidationWarning[] {
+  return system.nodes.flatMap((node): ValidationWarning[] => {
+    if (node.type !== "decision" || !node.match || !node.otherwise) return [];
+    const domain = matchDomain(system, node.match.ref);
+    if (!domain.values) return [];
+    const covered = new Set(node.cases!.flatMap((c) => (c.missing ? [] : (Array.isArray(c.is) ? c.is : [c.is as Primitive]).map((v) => JSON.stringify(v)))));
+    const allValues = domain.values.every((v) => covered.has(JSON.stringify(v)));
+    const absent = !domain.mayBeMissing || node.cases!.some((c) => c.missing);
+    if (!allValues || !absent) return [];
+    return [{ code: "UNREACHABLE_BRANCH", nodeId: node.id, message: `the "otherwise" of "${node.id}" can never be taken: the cases handle every value of "${node.match.ref}"` }];
+  });
+}
+
 function findUnreachableNodes(system: SystemDefinition): ValidationWarning[] {
   const byId = new Map(system.nodes.map((n) => [n.id, n]));
   const trigger = system.nodes.find((n) => n.type === "trigger");
@@ -953,7 +1214,10 @@ const TraceEntryShapeSchema = z.looseObject({
   nodeId: Identifier,
   nodeType: z.enum([...NODE_TYPES, "resume"]),
   stateChanges: z.array(z.json()),
-  transition: z.union([z.null(), z.strictObject({ via: z.enum(["next", "onTrue", "onFalse"]), to: Identifier })]),
+  transition: z.union([
+    z.null(),
+    z.strictObject({ via: z.enum(["next", "onTrue", "onFalse", "case", "rule", "otherwise", "retry"]), to: Identifier, index: z.number().int().nonnegative().optional() }),
+  ]),
   operation: z.looseObject({ id: Identifier }).optional(),
   event: z.looseObject({ id: Identifier }).optional(),
   payload: JsonObjectSchema.optional(),
@@ -964,7 +1228,7 @@ const TraceEntryShapeSchema = z.looseObject({
  * that the checkpoint matches the definition and is internally consistent.
  */
 export const CheckpointSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   systemId: Identifier,
   definition: z.string(),
   run: z.strictObject({
