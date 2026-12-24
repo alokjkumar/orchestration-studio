@@ -30,6 +30,7 @@ import {
 } from "./lib/session";
 import { workspaceStore } from "./lib/store";
 import { browserStorage } from "./browserStorage";
+import { ExportMenu, type ExportContext } from "./components/ExportMenu";
 import { PanelResizer } from "./components/PanelResizer";
 import { clampPanelWidth, DEFAULT_PANEL_WIDTHS, type PanelSide, type PanelWidths } from "./lib/panelSizes";
 import { applyThemePreference, readThemePreference, writeThemePreference, type ThemePreference } from "./lib/theme";
@@ -104,7 +105,7 @@ export function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [panelWidths.left === null && panelWidths.right === null]);
-  const { fitView } = useReactFlow();
+  const { fitView, getViewport } = useReactFlow();
 
   const announce = (items: Notice[]) => {
     if (items.length === 0) return;
@@ -273,6 +274,25 @@ export function App() {
   const modified = session ? isModified(session.config, session.baseline) : false;
   const system = session?.system;
   const hasPath = !!overlay && overlay.pathNodes.size > 0;
+  const exportContext: ExportContext | null =
+    graph && session
+      ? {
+          system: session.dir,
+          scenario: session.scenarioName ?? null,
+          graph,
+          subprocesses: presentation.subprocesses,
+          overlay: current ? overlay : null,
+          view,
+          hasPath: current && hasPath,
+          screenView: () => {
+            const el = document.querySelector<HTMLElement>(".canvas .graph");
+            if (!el) return null;
+            const { width, height } = el.getBoundingClientRect();
+            return { viewport: getViewport(), width: Math.round(width), height: Math.round(height) };
+          },
+        }
+      : null;
+  const exportDisabled = !graph ? "Nothing to export yet" : !current ? "Export is available once the definition is valid again" : null;
   const hasSubprocesses = presentation.subprocesses.length > 0;
   const selectedSubprocess = presentation.subprocesses.find((s) => s.id === selectedNodeId) ?? null;
   const selectedPresented = presenter && shownSelection ? (presented?.nodes.find((n) => n.id === shownSelection) ?? null) : null;
@@ -508,6 +528,7 @@ export function App() {
           Presenter
         </Seg>
       </div>
+      <ExportMenu context={exportContext} disabledReason={exportDisabled} />
       <div className="segmented segmented--icons segmented--theme" role="radiogroup" aria-label="Colour theme">
         <Seg on={theme === "system"} onClick={() => setTheme("system")} label="Auto theme" title="Auto theme: follow the browser or system setting">
           <Monitor {...ICON} />

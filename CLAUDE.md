@@ -57,6 +57,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
     - `runConfig`, `reconcile` and `session` hold temporary edits and keep them consistent with live definition changes. `session` also holds a **continuation** (a run resumed with injected events), which any definition, scenario-file or configuration change discards with a notice;
     - `presentation` validates `presentation.json` against the definition; `collapse` turns the graph into its presented form (collapsed subprocesses, merged exits) and lifts the execution overlay onto it; `swimlanes` places nodes by owning component and service calls as stubs in the target's lane;
     - `viewState` holds per-mode view preferences (never simulation state).
+    - `exportFile` holds the export rules: which mode's view preferences an export uses, file names, the capture resolution, and a minimal one-page PDF writer around a JPEG. `components/ExportMenu.tsx` renders the diagram again off screen in the light theme and captures it with `html-to-image`; files are downloaded in the browser, never sent anywhere.
     - `theme` holds the colour-theme preference (Auto / Light / Dark). Auto follows the browser through CSS `light-dark()` tokens in `styles.css`; an explicit choice sets `data-theme` on `<html>` and is kept in the browser's localStorage, never in the workspace.
   - `web/src/lib/sources.ts` connects to the workspace file API (`EventSource("/api/events")`) and is the only code that talks to the network. `workspaceSource.ts` holds its pure rules:
     - a snapshot that is not newer than the one on screen is ignored;
@@ -81,7 +82,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - in the interface: sequence diagrams, current-vs-proposed comparison, editing in the diagram, persisting UI edits, nested or overlapping subprocesses.
 
   Flag requests that need these instead of building them.
-- **Minimal dependencies:** the package's only runtime dependency is `zod`. The interface's `react`, `react-dom`, `@xyflow/react`, `@dagrejs/dagre` and `lucide-react` (icons) are bundled into `dist/web`, so they are devDependencies. The CLI and server use Node built-ins only. Ask before adding a dependency.
+- **Minimal dependencies:** the package's only runtime dependency is `zod`. The interface's `react`, `react-dom`, `@xyflow/react`, `@dagrejs/dagre`, `lucide-react` (icons) and `html-to-image` (diagram export) are bundled into `dist/web`, so they are devDependencies. The CLI and server use Node built-ins only. Ask before adding a dependency.
 - **Local, read-only, private.**
   - The server listens on 127.0.0.1 only and never writes.
   - It serves nothing outside `dist/web` and the allowlisted system files.

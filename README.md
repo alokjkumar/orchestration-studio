@@ -98,7 +98,7 @@ Run from inside a workspace.
 **Orchestration Studio runs on your machine.**
 - `open` listens on 127.0.0.1 only and accepts only requests addressed to it. It is read-only, and serves only the built interface and the files `systems/<name>/{system,scenarios,presentation}.json`. Symbolic links are not followed.
 - Simulation runs in your browser.
-- The only thing the interface keeps in your browser is an explicit Light or Dark theme choice (local storage). Nothing about your systems is stored.
+- The only thing the interface keeps in your browser is an explicit Light or Dark theme choice (local storage). Nothing about your systems is stored. Diagram exports are made in your browser and downloaded directly.
 - There is no telemetry, no account, and the framework makes no outbound requests.
 
 **Your AI assistant is a separate product.** Whatever it reads, including your system definitions and requirements, is processed under that assistant's terms, typically on its provider's servers. Keep confidential details out of a workspace unless your assistant is approved for them.

@@ -2081,3 +2081,102 @@ div.wf-node__merged {
     animation: none;
   }
 }
+
+/* Export ------------------------------------------------------------------- */
+
+.export-menu {
+  position: relative;
+}
+.export-menu__button {
+  height: 28px;
+}
+.export-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 50;
+  width: 300px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--shadow) 18%, transparent);
+  font-size: 13px;
+}
+.export-popover__title {
+  font-weight: 700;
+  font-size: 14px;
+}
+.export-field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.export-field legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.export-field:disabled .segmented {
+  opacity: 0.5;
+}
+.export-field .segmented {
+  align-self: flex-start;
+}
+.export-field__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.export-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.export-choice input {
+  margin-top: 2px;
+}
+.export-choice.is-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.export-choice__hint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.export-popover__error {
+  margin: 0;
+  color: var(--danger);
+}
+.export-popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The export stage: an off-screen, light-theme copy of the diagram that is captured. */
+.export-stage {
+  position: fixed;
+  left: -100000px;
+  top: 0;
+  color-scheme: light;
+  background: var(--bg);
+  pointer-events: none;
+}
+.export-stage .graph {
+  width: 100%;
+  height: 100%;
+}
