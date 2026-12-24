@@ -21,6 +21,14 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 - Automated checks in `web/src/lib/swimlanes.test.ts` assert, in both directions, collapsed and expanded, that no cross-lane edge route intersects a node or call stub that is not its source or target.
 - The interface's known limitations (in `docs/user-guide.md` if any are listed there) are updated.
 
+### Adding a system can switch the view away from the one in use
+
+**Found in:** 1.0.0 release-candidate workspace acceptance (2026-12-24).
+
+**Problem.** When the interface is opened without a `#/<system>/<scenario>` hash (the usual case after `open`), the selected system is not recorded, and the view shows whichever system sorts first. Adding a system whose directory sorts earlier (for example `init --template starter --system expenses` beside `transaction-processing`) switches the view to it, and the session (inputs, mocks, the selected scenario) is lost without a notice. The cause is in `web/src/App.tsx`: `selectedDir` stays `null` until a system is picked explicitly.
+
+**Done when:** the system on screen stays selected when others are added or removed (only the disappearance of the selected system changes it, with its existing notice), and a test covers it.
+
 ## Packaging and workspaces (v1.0)
 
 ### Verify Linux and Windows
@@ -30,6 +38,14 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 **Problem.** The package acceptance test is now plain Node.js (`scripts/acceptance.ts`, `scripts/acceptance-workspace.mjs`), and CI runs it on Linux, macOS and Windows with Node.js 22, 24 and 26 (`.github/workflows/ci.yml`). It has passed only on macOS so far, because CI can't run until the repository is on GitHub. On Windows, symlink (junction) handling, `fs.watch` recursion and `npx` shims are exercised for the first time there. Manual browser and user-experience checks on Linux and Windows are separate, and still to do.
 
 **Done when:** the CI matrix passes on all three platforms, the README's "Compatibility" section lists them, and the manual checks are done.
+
+### Opening the interface from a link on another site shows "Forbidden"
+
+**Found in:** 1.0.0 release-candidate workspace acceptance (2026-12-24).
+
+**Problem.** The local server rejects every request whose `Sec-Fetch-Site` is `cross-site`, including a top-level navigation to the interface. A user who clicks a `http://127.0.0.1:5173/` link on another page (for example the README rendered on GitHub or npmjs.com, or an internal wiki) gets a plain "Forbidden" page. Typing the URL, a bookmark, or the browser opened by `open` all work (`Sec-Fetch-Site: none`). The relevant code is `rejectRequest` in `cli/workspace/api.ts`, applied to static files in `server.ts`.
+
+**Done when:** a cross-site top-level navigation (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, GET) to the interface's HTML is served, while the API (`/api/*`) and other cross-site requests stay rejected. Serving the static page is safe: its content is public, a cross-site page cannot read the response, and `frame-ancestors 'none'` prevents framing. Server tests and the acceptance test cover both cases.
 
 ### Type declarations for NodeNext consumers
 
