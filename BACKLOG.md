@@ -39,7 +39,7 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 ### Before publishing to npm
 
-The remaining steps are in `RELEASING.md` ("The first release"): prepare and verify the filtered public history; create and configure the repository; make it public and pass the full CI matrix; remove `"private": true`; tag; publish manually (rechecking the package name); then set up trusted publishing.
+The remaining steps are in `RELEASING.md` ("The first release"): tag `v1.0.0` on the merge commit of this release; publish manually (rechecking the package name); then set up trusted publishing. (Done: the filtered public history, the repository and its settings, the full CI matrix, and removing `"private": true`.)
 
 **Also open:** a test against a registry install before the first publication (for example a local Verdaccio registry). Until then, the check after publishing in `RELEASING.md` covers it.
 

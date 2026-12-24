@@ -1,7 +1,6 @@
 {
   "name": "orchestration-studio",
   "version": "1.0.0",
-  "private": true,
   "description": "An AI-native environment for designing, simulating and presenting how systems behave: declarative system prototypes, a deterministic simulator and a live workflow interface.",
   "keywords": [
     "system-design",

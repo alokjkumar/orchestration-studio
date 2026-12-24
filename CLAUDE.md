@@ -90,7 +90,7 @@ scenarios.json ──validateScenarioFile()──► scenarios ─────�
   - It serves nothing outside `dist/web` and the allowlisted system files.
   - No telemetry, no outbound requests, no upload of system data.
   - Workspace test code runs only via `orchestration-studio test` (never `--scenarios-only`, never `open`).
-- **Publishing:** `package.json` keeps `"private": true` until a release is explicitly approved. `npm pack` works with it. Never publish to npm or push to GitHub unless asked.
+- **Publishing:** releases follow `RELEASING.md`, and each publication to npm needs explicit approval. `"private": true` was removed for 1.0.0; never add it back, and never publish to npm, tag or push to GitHub unless asked.
 - **npm lockfile bug:** if a native-binding error (rolldown) appears after `npm install <pkg>`, regenerate the lockfile: `rm -rf node_modules package-lock.json && npm install` (npm/cli#4828).
 
 ## Where changes go
