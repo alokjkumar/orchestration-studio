@@ -8,7 +8,8 @@
  *   example systems), and none at all inside the built interface or the CLI;
  * - the example templates are byte-identical to systems/, and the workshop baseline
  *   (customer-onboarding) matches the approved digests in templates/workshop-baseline.json;
- * - the docs are stamped with the package version.
+ * - the docs are stamped with the package version, and every relative link in the README and
+ *   the shipped docs resolves inside the package (docs/<x>.md is shipped as dist/docs/<x>.md).
  *
  *   tsx scripts/audit-package.ts <path/to/orchestration-studio-x.y.z.tgz>
  */
@@ -40,18 +41,19 @@ try {
   const allowed = [
     /^package\.json$/,
     /^README\.md$/,
+    /^CHANGELOG\.md$/,
     /^LICENSE$/,
     /^dist\/(cli|engine|testing|chunks)\/[\w.-]+\.js$/,
     /^dist\/types\/(engine|testing)\/[\w.-]+\.d\.ts$/,
     /^dist\/web\/index\.html$/,
     /^dist\/web\/assets\/[\w.-]+\.(js|css|svg|woff2?)$/,
-    /^dist\/docs\/(modelling-guide|reference|migration-v2)\.md$/,
-    /^dist\/templates\/workspace\/(README\.md|CLAUDE\.md|gitignore|tsconfig\.json)$/,
+    /^dist\/docs\/(user-guide|modelling-guide|reference)\.md$/,
+    /^dist\/templates\/workspace\/(README\.md|AGENTS\.md|CLAUDE\.md|gitignore|tsconfig\.json)$/,
     /^dist\/templates\/starter\/(system\.json|scenarios\.json|presentation\.json|requirements\.md|starter\.test\.ts)$/,
     new RegExp(`^dist/templates/examples/(${EXAMPLES.join("|")})/(system\\.json|scenarios\\.json|presentation\\.json|requirements\\.md|[\\w-]+\\.test\\.ts)$`),
   ];
   for (const file of files) if (!allowed.some((re) => re.test(file))) problems.push(`unexpected file in package: ${file}`);
-  for (const required of ["dist/cli/main.js", "dist/engine/index.js", "dist/testing/index.js", "dist/web/index.html", "dist/docs/modelling-guide.md", "dist/templates/starter/system.json"]) {
+  for (const required of ["dist/cli/main.js", "dist/engine/index.js", "dist/testing/index.js", "dist/web/index.html", "dist/docs/user-guide.md", "dist/docs/modelling-guide.md", "dist/docs/reference.md", "dist/templates/starter/system.json", "CHANGELOG.md"]) {
     if (!files.includes(required)) problems.push(`missing from package: ${required}`);
   }
   for (const name of EXAMPLES) if (!files.includes(`dist/templates/examples/${name}/system.json`)) problems.push(`missing example template: ${name}`);
@@ -107,12 +109,26 @@ try {
   }
 
   // 6. Version stamping and package metadata ----------------------------------------------------
-  for (const doc of ["modelling-guide.md", "reference.md", "migration-v2.md"]) {
+  for (const doc of ["user-guide.md", "modelling-guide.md", "reference.md"]) {
     if (!readFileSync(join(pkgRoot, "dist", "docs", doc), "utf8").startsWith(`<!-- Orchestration Studio ${pkg.version}.`)) problems.push(`dist/docs/${doc} is not stamped with ${pkg.version}`);
   }
   if (JSON.stringify(Object.keys(pkg.dependencies ?? {})) !== JSON.stringify(["zod"])) problems.push(`runtime dependencies must be zod only, got ${JSON.stringify(pkg.dependencies)}`);
   if (pkg.bin?.["orchestration-studio"] !== "dist/cli/main.js") problems.push("bin orchestration-studio is not dist/cli/main.js");
   if (!readFileSync(join(pkgRoot, "dist", "cli", "main.js"), "utf8").startsWith("#!/usr/bin/env node")) problems.push("dist/cli/main.js has no shebang");
+
+  // 7. Relative links in the README and the shipped docs resolve inside the package -------------
+  // The README links docs/<x>.md (the repository layout); the package ships them as dist/docs/<x>.md.
+  const linked = (from: string, target: string) => {
+    const path = target.split("#")[0];
+    if (from === "README.md") return path.startsWith("docs/") ? `dist/${path}` : path;
+    return join(from, "..", path).split(sep).join("/");
+  };
+  for (const doc of ["README.md", "CHANGELOG.md", ...files.filter((f) => f.startsWith("dist/docs/"))]) {
+    for (const [, target] of readFileSync(join(pkgRoot, doc), "utf8").matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (/^[a-z]+:|^#/.test(target)) continue;
+      if (!files.includes(linked(doc, target))) problems.push(`${doc} links to ${target}, which is not in the package`);
+    }
+  }
 
   const size = files.reduce((n, f) => n + statSync(join(pkgRoot, f)).size, 0);
   if (problems.length === 0) {

@@ -2,7 +2,7 @@
 
 A fictional centralised onboarding platform. Several customer-facing products (a mobile app, a website, an in-store kiosk, and so on) used to register customers in their own ways. The platform gives them one reusable capability: send a registration and get back a clear onboarding outcome. Every service is simulated, and all data is synthetic.
 
-This is the **workshop baseline**. It is deliberately simple. Email verification, retry policies and asynchronous continuation are planned extensions (see "Not in the baseline").
+It is deliberately simple, as a starting point for extensions such as email verification, retry policies and asynchronous continuation (see "Not modelled").
 
 ## Goal
 
@@ -46,7 +46,7 @@ There are no defaults: a registration must state all three fields. A request tha
 - **BR-3 (fail safe on an uncertain directory):** If the directory is unavailable or times out, onboarding fails and no account is created. The platform never guesses that a customer is new.
 - **BR-4 (trustworthy success):** A customer is onboarded only when the Account Service reports `created`. Its contract guarantees that `created` comes with an account ID, which is recorded. Any other answer is a failure.
 - **BR-5 (distinguish failure causes):** Failures record why they happened: the directory was unavailable, the Account Service was unavailable, or the Account Service refused. "Unavailable" covers both `unavailable` and `timeout`.
-- **BR-6 (single attempt):** Each service is called at most once per registration. There are no retries in the baseline.
+- **BR-6 (single attempt):** Each service is called at most once per registration. There are no retries.
 - **BR-7 (outcome is the record):** The outcome (`onboarded`, `sign_in_required`, `rejected` or `failed`, with its reason) is the registration's terminal record; it is not copied into state. The account ID is recorded only when the customer is onboarded.
 - Service statuses are case-sensitive: `FOUND` is not `found` (see "Service contracts").
 
@@ -71,18 +71,18 @@ Each row is its own outcome node in `system.json` (the three `rejected` reasons 
 
 ## Open product questions
 
-These were decided for the baseline and are worth discussing in the workshop:
+These were decided for this version and are worth revisiting:
 
-1. **What counts as "present"?** The baseline only rejects empty values. A name of spaces, or an email without an `@`, passes. The engine has no trimming or pattern matching (see "Modelling limitations").
+1. **What counts as "present"?** The flow only rejects empty values. A name of spaces, or an email without an `@`, passes. The engine has no trimming or pattern matching (see "Modelling limitations").
 2. **Should originating products be restricted?** Any non-empty `sourceProduct` is accepted. A real platform might accept only registered products.
 3. **Is email the identity?** An existing account is found by email alone. Case and formatting (`Alex@Example.com` and `alex@example.com`) are left to the Customer Directory.
-4. **What should a customer see when a service fails?** The baseline returns `failed` with a reason. It does not say whether the product should ask the customer to try again later. That is a natural place to introduce retry policies.
-5. **What if the Account Service says the account already exists?** That could happen if another registration won a race after the directory lookup. The baseline's Account Service contract has no such status. Adding one (for example `already_exists`) would make `validate` point at the decision that must handle it, which might map it to `sign_in_required`.
-6. **Report every missing field, or the first?** The baseline reports the first missing field only.
+4. **What should a customer see when a service fails?** The flow returns `failed` with a reason. It does not say whether the product should ask the customer to try again later. That is a natural place to introduce retry policies.
+5. **What if the Account Service says the account already exists?** That could happen if another registration won a race after the directory lookup. The Account Service contract has no such status. Adding one (for example `already_exists`) would make `validate` point at the decision that must handle it, which might map it to `sign_in_required`.
+6. **Report every missing field, or the first?** The flow reports the first missing field only.
 
-## Not in the baseline
+## Not modelled
 
-Planned workshop extensions, deliberately not modelled yet:
+Natural extensions, deliberately left out:
 
 - Email verification before account activation.
 - Retry and failure-handling policies.
@@ -97,10 +97,10 @@ Each operation declares its response contract in `system.json`, and the flow rel
 | Find customer by email | `found`, `not_found`, `unavailable`, `timeout` |
 | Create account | `created` (`accountId`), `failed`, `unavailable`, `timeout` |
 
-**Changed in format 2 (deliberate).** Earlier versions of the baseline handled malformed answers as business outcomes: `directory_invalid_response` (a missing, non-text or unrecognised directory status, such as `FOUND`) and `account_invalid_response` (an unrecognised Account Service status, or `created` without an account ID). Those responses now break a contract. A scenario that mocks one is a configuration error (`INVALID_SCENARIO`, naming the field) and never runs, so the two reasons, their outcome paths and their four scenarios were removed. The cases are kept as contract checks in `customer-onboarding.test.ts` ("service contracts"). All other behaviour is unchanged.
+A malformed answer (a missing, non-text or unrecognised directory status such as `FOUND`, an unrecognised Account Service status, or `created` without an account ID) breaks a contract. It is not a business outcome: a scenario that mocks one is a configuration error (`INVALID_SCENARIO`, naming the field) and never runs. These cases are checked in `customer-onboarding.test.ts` ("service contracts").
 
 ## Modelling limitations
 
 - **Validation is limited to "not empty".** The engine compares whole values (`eq`, `neq`, `in`, …) and has no trimming, length or pattern checks, so email format and whitespace-only names cannot be validated.
 - **A missing field is malformed input, not a rejection.** The engine refuses requests that omit a declared input. A business rejection for an omitted field would need the field to have a default, which would silently fill in a placeholder name or email.
-- **The baseline is single-pass and synchronous, and retries nothing**, by design. The engine supports the workshop extensions: a service node can declare a `retry` policy (tested with mock sequences), and a `wait` node can pause the run until an event such as "email verified" arrives. A simulated retry says nothing about whether the real service is safe to call again; record that assumption with the policy.
+- **The flow is single-pass and synchronous, and retries nothing**, by design. The engine supports the extensions: a service node can declare a `retry` policy (tested with mock sequences), and a `wait` node can pause the run until an event such as "email verified" arrives. A simulated retry says nothing about whether the real service is safe to call again; record that assumption with the policy.

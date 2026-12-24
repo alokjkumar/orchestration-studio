@@ -234,7 +234,7 @@ describe("checkpoint integrity", () => {
 
   it("rejects a structurally malformed checkpoint", () => {
     expect(rejection(resume(system, null, approve())).code).toBe("INVALID_CHECKPOINT");
-    expect(tamper((cp) => (cp.version = 1)).code).toBe("INVALID_CHECKPOINT"); // format-1 checkpoints are never resumed
+    expect(tamper((cp) => (cp.version = 1)).code).toBe("INVALID_CHECKPOINT"); // checkpoints of another version are never resumed
     expect(tamper((cp) => delete cp.trace).code).toBe("INVALID_CHECKPOINT");
     expect(tamper((cp) => (cp.extra = true)).code).toBe("INVALID_CHECKPOINT");
     const unsafe = JSON.parse(JSON.stringify(base).replace('"state":{', '"state":{"__proto__":{"x":1},'));

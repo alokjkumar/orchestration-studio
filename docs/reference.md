@@ -4,8 +4,6 @@ The complete format of `system.json`, `scenarios.json` and `presentation.json`, 
 
 This reference describes the format only. For a system's current behaviour, read its `requirements.md` or run its scenarios.
 
-This is **format 2**. A definition written for format 1 (operations with an example `response`, `action` nodes) fails validation with a hint at each place to change; see "Migrating from format 1" at the end.
-
 ## System definition reference
 
 Snippets in the reference sections are illustrative excerpts written in the style of the example system. They show syntax, not the current business behaviour of any system.
@@ -27,7 +25,7 @@ Snippets in the reference sections are illustrative excerpts written in the styl
 
 ### Components
 
-Components are the logical parts of the system (services, ledgers, external providers). The visualisation layer will draw them as participants.
+Components are the logical parts of the system (services, ledgers, external providers). The interface uses them for ownership chips and swimlanes.
 
 ```json
 { "id": "ledger", "label": "Ledger", "description": "Holds balances and reservations." }
@@ -75,7 +73,7 @@ A scenario can replace the default response for one run, either with one fixed r
 
 ### Input fields
 
-These describe the simulation input. In a later phase this metadata will generate input controls in the UI.
+These describe the simulation input. The interface generates its input controls from them.
 
 ```json
 "amount": { "type": "integer", "label": "Amount (minor units)", "description": "2500 = 25.00", "default": 2500 }
@@ -110,7 +108,7 @@ Anywhere a value is expected, use one of these forms:
 | `{ "ref": "input.amount" }` | A declared input field. |
 | `{ "ref": "state.availableBalance" }` | A state key. |
 | `{ "ref": "responses.getBalance.availableBalance" }` | A field in the latest response of an operation already called in this run. |
-| `{ "ref": "events.emailVerified.outcome" }` | A payload field of the latest event of that id received in this run. Before it is received: `INVALID_REFERENCE`. The event and field must be declared. |
+| `{ "ref": "events.paymentAuthorised.outcome" }` | A payload field of the latest event of that id received in this run. Before it is received: `INVALID_REFERENCE`. The event and field must be declared. |
 
 A value can also be **computed** from other values:
 
@@ -230,8 +228,8 @@ A value may be computed:
 **wait**: suspends the run until the named event arrives (see "Asynchronous execution").
 
 ```json
-{ "id": "await-email-verification", "type": "wait", "label": "Wait for email verification",
-  "event": "emailVerified", "next": "check-verification-outcome" }
+{ "id": "await-payment-authorisation", "type": "wait", "label": "Wait for payment authorisation",
+  "event": "paymentAuthorised", "next": "route-authorisation" }
 ```
 
 **outcome**: terminates execution. `result` is any string you choose (for example `accepted`, `rejected` or `pending_review`), and the engine never interprets it. `reason` is optional. Give each business reason its own outcome node with a literal reason, so every reason is visible in the diagram (Presenter mode can group outcomes by result).
@@ -270,11 +268,11 @@ A result with `status: "error"` means the engine could not execute the definitio
 Declare a retry on the service node that makes the call:
 
 ```json
-{ "id": "verify-email", "type": "service", "label": "Verify email address",
-  "target": "verification-service", "operation": "verifyEmail",
-  "request": { "email": { "ref": "input.email" } },
+{ "id": "check-stock", "type": "service", "label": "Check stock",
+  "target": "inventory", "operation": "checkStock",
+  "request": { "sku": { "ref": "input.sku" }, "quantity": { "ref": "input.quantity" } },
   "retry": { "on": ["timeout", "unavailable"], "maxAttempts": 3 },
-  "next": "route-verification" }
+  "next": "route-stock" }
 ```
 
 - **Semantics.** When the response status is in `on` and attempts remain, the node calls the operation again, immediately (`transition.via: "retry"`, to itself). Otherwise the run continues to `next` with the **last response**. There is no delay or backoff: there is no clock.
@@ -287,7 +285,7 @@ Declare a retry on the service node that makes the call:
 
 **Simulation is not production.** A declared retry models repeated calls against mocked responses. It does **not** state that the real operation is safe or idempotent to repeat. Whether a real retry could create a duplicate account or charge a card twice is a design question the simulator cannot answer. Record the assumption next to the policy, for example in the operation's `description` or in `requirements.md`.
 
-**Testing a retry** uses mock sequences, such as `[{ "status": "timeout" }, { "status": "verified" }]`, with `expect.calls` for the number of calls. To show that the policy is bounded, give a sequence **longer** than `maxAttempts` and assert the outcome and the call count. The run should end in your failure outcome, not in `MOCK_SEQUENCE_EXHAUSTED`.
+**Testing a retry** uses mock sequences, such as `[{ "status": "timeout" }, { "status": "in_stock", "available": 10 }]`, with `expect.calls` for the number of calls. To show that the policy is bounded, give a sequence **longer** than `maxAttempts` and assert the outcome and the call count. The run should end in your failure outcome, not in `MOCK_SEQUENCE_EXHAUSTED`.
 
 A retry can still be built by hand with a cycle (a counter in state, a `stateUpdate` with `add`, and decisions that loop back), for example when a retry must go through a different node such as "Resubmit request". `maxSteps` remains the backstop against unbounded loops.
 
@@ -299,14 +297,14 @@ A workflow can pause until an external event arrives, and then continue. There i
 
 ```json
 "events": [
-  { "id": "emailVerified", "label": "Email verification result",
+  { "id": "paymentAuthorised", "label": "Payment authorisation result",
     "payload": {
-      "outcome":    { "type": "string", "label": "Verification outcome", "values": ["verified", "expired"], "default": "verified" },
-      "verifiedAt": { "type": "string", "label": "Verified at" } } }
+      "outcome":      { "type": "string", "label": "Authorisation outcome", "values": ["authorised", "declined"], "default": "authorised" },
+      "authorisedAt": { "type": "string", "label": "Authorised at" } } }
 ]
 ```
 
-Every declared payload field is **required** when the event is delivered. `default` only pre-fills forms in the interface; the engine never fills in a missing field. A field may declare `values`: a delivery with any other value is rejected (`INVALID_EVENT`), and a `match` on the field is checked for exhaustiveness. Model alternative results ("verified", "expired") as such a field followed by a `match` on `events.<id>.<field>`; copy a payload value into state with a `stateUpdate` when later steps need it.
+Every declared payload field is **required** when the event is delivered. `default` only pre-fills forms in the interface; the engine never fills in a missing field. A field may declare `values`: a delivery with any other value is rejected (`INVALID_EVENT`), and a `match` on the field is checked for exhaustiveness. Model alternative results ("authorised", "declined") as such a field followed by a `match` on `events.<id>.<field>`; copy a payload value into state with a `stateUpdate` when later steps need it.
 
 **Lifecycle.** `simulate()` runs from the trigger until an outcome, an error, or a wait node:
 - At a wait node with no event left to deliver, the result has `status: "suspended"`, a `waiting` description and a `checkpoint`.
@@ -315,7 +313,7 @@ Every declared payload field is **required** when the event is delivered. `defau
 
 **An event is accepted only if** it is well-formed, declared, the one the waiting node expects, and its payload has exactly the declared fields with the declared types (no coercion). Otherwise it is **rejected** and nothing advances: `UNEXPECTED_EVENT` (a different event) or `INVALID_EVENT` (unknown, malformed, or a bad payload, with an issue per field). A previous event never satisfies a later wait: reaching a wait node always suspends, even when that event was received before.
 
-**Checkpoints are checked, never repaired.** `resume()` rejects a checkpoint with `INVALID_CHECKPOINT` when it is malformed, belongs to another system, or is internally inconsistent: the waiting node must be a wait node, the trace must be a connected path from the trigger that ends at that suspension, step numbers and counts must agree and fit the step limit, recorded state changes must replay to the stored state, every recorded response must satisfy its contract, retry attempts must follow the policy (attempt 1 at each visit, each further attempt directly after the previous one, `exhausted` exactly on a last failed attempt), and the call counters, latest responses and event payloads must match the trace. Checkpoints have `version: 2`. A checkpoint taken against a different definition is `STALE_CHECKPOINT`: a suspended run is never resumed against a modified definition (key order and formatting do not count as changes).
+**Checkpoints are checked, never repaired.** `resume()` rejects a checkpoint with `INVALID_CHECKPOINT` when it is malformed, belongs to another system, or is internally inconsistent: the waiting node must be a wait node, the trace must be a connected path from the trigger that ends at that suspension, step numbers and counts must agree and fit the step limit, recorded state changes must replay to the stored state, every recorded response must satisfy its contract, retry attempts must follow the policy (attempt 1 at each visit, each further attempt directly after the previous one, `exhausted` exactly on a last failed attempt), and the call counters, latest responses and event payloads must match the trace. A checkpoint records its `version`, and one of another version is rejected. A checkpoint taken against a different definition is `STALE_CHECKPOINT`: a suspended run is never resumed against a modified definition (key order and formatting do not count as changes).
 
 **Trace entries and steps.** Reaching a wait node is that node's **visit** (`nodeType: "wait"`, `transition: null`). Receiving the event is a separate **lifecycle** entry (`nodeType: "resume"`, `lifecycle: true`) with the same `nodeId`, the event and payload, and the outgoing transition. Both consume one step of `maxSteps`, but the resume entry is not a second execution of the wait node: per-node execution counts use `isNodeVisit(entry)`, which is false for lifecycle entries. A step limit can be reached on either side of the boundary: a wait that would exceed it stops the run before suspending, and resuming a run suspended on its last allowed step gives `STEP_LIMIT_EXCEEDED` at the wait node.
 
@@ -335,7 +333,6 @@ There is no implicit type coercion.
 ### Validation
 
 `validateSystem(definition)` runs before every simulation:
-- **Format 1:** an operation with an example `response` and no `default`, or an `action` node, is reported with a migration hint at its path (see "Migrating from format 1").
 - **Structure:** unknown keys are rejected, and unsupported node types, operators, functions, field types and input types are reported. Required fields and default value types are checked. A decision must use exactly one form; a value exactly one form.
 - **Semantics:** it checks for:
   - duplicate node, component or operation IDs
@@ -412,10 +409,10 @@ A subprocess needs at least two nodes, so a business step that is now a single `
       "input": { "amount": 50000, "currency": "EUR" },            // missing fields use defaults
       "mocks": { "getBalance": { "availableBalance": 1000 } },     // keyed by operation id; replaces the default response; must satisfy the contract
       // or a sequence, one response per call:  "reserveFunds": [{ "status": "timeout" }, { "status": "reserved" }]
-      "events": [ { "event": "emailVerified", "payload": { "outcome": "verified" } } ],  // optional, delivered in order at each wait
+      "events": [ { "event": "paymentAuthorised", "payload": { "outcome": "authorised", "authorisedAt": "2026-01-01T10:00Z" } } ],  // optional, delivered in order at each wait
       "expect": {
         "outcome": { "result": "rejected", "reason": "insufficient_funds" },  // or: "error": { "code": "INVALID_INPUT" }
-                                                                   // or: "suspended": { "node": "await-email-verification" }
+                                                                   // or: "suspended": { "node": "await-payment-authorisation" }
         "state": { "reservedAmount": 0 },                          // subset of final state
         "visited": ["check-funds"],
         "notVisited": ["screen-compliance", "reserve-funds"],
@@ -518,15 +515,25 @@ From `resume()`, the first four of these (plus `INVALID_DEFINITION`) are **rejec
 - Asynchronous execution is limited to suspending at a wait node for one declared event and resuming with `resume()`. There are no timeouts on waits, no "any of several events", no events buffered before their wait, no correlation between runs, no parallel branches and no real-time behaviour. Suspended runs are not persisted.
 - An earlier call's response can't be referenced once the operation has been called again: `responses.<op>` holds the latest.
 
-## Migrating from format 1
+## Programmatic use
 
-`validate` reports every format-1 shape at its path, with a hint. Change a workspace in this order; [migration-v2.md](migration-v2.md) walks through it with examples.
+The package's public API (`import … from "orchestration-studio"`) is the engine the CLI and the interface use. It is pure: no I/O, clock or randomness.
 
-1. **Operations.** Rename `response` to `default`, and declare the contract in `response`: `{ "fields": { ... } }` for fields every response has, and `{ "status": { "<value>": { "fields": { ... } } } }` for each status the service can return. Take the statuses from the existing scenarios and the operation's description. Add `request` for the fields the service nodes send.
-2. **`action` nodes.** Replace each with a `stateUpdate`: `"set": { "<assignTo>": { "<action>": <args> } }`, keeping its `id`, `label` and `next`. Or compute the value where it is used (an outcome `set`, a request).
-3. **Guards.** Remove decisions that only check a response's type, range or an unknown status, and the outcomes they led to: the contract guarantees them. Scenarios that mocked such responses now fail with `INVALID_SCENARIO`; turn the knowledge into a contract (a `values`, `min` or `max`) and delete or rewrite the scenario.
-4. **Decisions.** Replace chains of `eq` checks on one status with a `match`, and validation chains with `rules`. Duplicated conditions usually become one `rules` decision with `all`.
-5. **Retries.** Replace a hand-built retry loop (counter, `add`, "retryable?", "attempts left?") with `retry` on the service node, and the counter in `expect.state` with `expect.calls`.
-6. **Outcomes.** Optionally, give each reason its own outcome with a literal reason, and drop state keys that only mirror the outcome (`status`, `reason`).
+```ts
+import { validateSystem, simulate, resume, checkExpectations } from "orchestration-studio";
 
-Then run `validate` and `test`, and compare each scenario's outcome, reason and business state with the previous version.
+const checked = validateSystem(systemJson);                 // { ok, system, warnings } or { ok: false, errors }
+const result = simulate(systemJson, { input: { amount: 2500 }, mocks: { getBalance: { availableBalance: 1000 } } });
+if (result.status === "completed") console.log(result.outcome.result, result.outcome.reason);
+const failures = checkExpectations(result, scenario.expect); // [] when every expectation is met
+
+// A run that reaches a wait node with no event to deliver is suspended. resume() continues it, and the
+// same checkpoint can be resumed any number of times (e.g. to explore alternatives).
+if (result.status === "suspended") {
+  const next = resume(systemJson, result.checkpoint, { event: "paymentAuthorised", payload: { outcome: "authorised", authorisedAt: "2026-01-01T10:00Z" } });
+  if (next.accepted) console.log(next.result.status);        // "completed", "error" or "suspended" again
+  else console.log(next.rejection.code);                     // e.g. UNEXPECTED_EVENT: nothing advanced
+}
+```
+
+`orchestration-studio/testing` adds `loadSystemDir(dir)` for custom system tests (see the modelling guide, "Testing").

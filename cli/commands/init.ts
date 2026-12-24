@@ -11,7 +11,7 @@
  *   that template's system if its directory is free).
  *
  * Existing files are never replaced or merged. Where an existing package.json,
- * CLAUDE.md, .gitignore or tsconfig.json lacks something the workspace needs, the
+ * AGENTS.md, CLAUDE.md, .gitignore or tsconfig.json lacks something the workspace needs, the
  * required change is printed instead. Files are created with the "wx" flag, so a file
  * that appears concurrently is not overwritten either.
  */
@@ -27,7 +27,8 @@ export const TEMPLATES = ["starter", ...EXAMPLE_TEMPLATES] as const;
 export type TemplateName = (typeof TEMPLATES)[number];
 const STARTER_SYSTEM = "expense-approval";
 const SYSTEM_FILES = ["system.json", "scenarios.json", "presentation.json", "requirements.md"];
-const GUIDE_IMPORT = "@node_modules/orchestration-studio/dist/docs/modelling-guide.md";
+const GUIDE_PATH = "node_modules/orchestration-studio/dist/docs/modelling-guide.md";
+const GUIDE_IMPORT = `@${GUIDE_PATH}`;
 
 export interface InitOptions {
   dir: string;
@@ -133,7 +134,7 @@ export function runInit(options: InitOptions): number {
     }
   }
 
-  // --- README.md, .gitignore, CLAUDE.md, tsconfig.json ---------------------------------
+  // --- README.md, .gitignore, AGENTS.md, CLAUDE.md, tsconfig.json ---------------------------------
   const templateFile = (name: string) => readFileSync(join(sources.workspace, name), "utf8");
   addIfMissing(plan, target, "README.md", () => render(templateFile("README.md")));
 
@@ -144,16 +145,27 @@ export function runInit(options: InitOptions): number {
     if (!/^\/?node_modules\/?$/m.test(readFileSync(gitignore, "utf8"))) plan.required.push(".gitignore does not ignore node_modules/. Add the line:  node_modules/");
   }
 
+  // AGENTS.md holds the assistant instructions; CLAUDE.md imports it for Claude Code.
+  const agents = join(target, "AGENTS.md");
+  if (!existsSync(agents)) plan.create.push({ path: "AGENTS.md", content: render(templateFile("AGENTS.md")) });
+  else {
+    plan.kept.push("AGENTS.md");
+    if (!readFileSync(agents, "utf8").includes(GUIDE_PATH)) {
+      plan.required.push(
+        "AGENTS.md does not reference the Orchestration Studio modelling guide, so an assistant will lack the modelling rules. Add:\n" +
+          `      ${GUIDE_IMPORT}\n      @node_modules/orchestration-studio/dist/docs/reference.md\n` +
+          `    (the full suggested AGENTS.md is in ${join(sources.workspace, "AGENTS.md")})`,
+      );
+    }
+  }
+
   const claude = join(target, "CLAUDE.md");
-  if (!existsSync(claude)) plan.create.push({ path: "CLAUDE.md", content: render(templateFile("CLAUDE.md")) });
+  if (!existsSync(claude)) plan.create.push({ path: "CLAUDE.md", content: templateFile("CLAUDE.md") });
   else {
     plan.kept.push("CLAUDE.md");
-    if (!readFileSync(claude, "utf8").includes(GUIDE_IMPORT)) {
-      plan.required.push(
-        "CLAUDE.md does not reference the Orchestration Studio modelling guide, so an assistant will lack the modelling rules. Add:\n" +
-          `      ${GUIDE_IMPORT}\n      @node_modules/orchestration-studio/dist/docs/reference.md\n` +
-          `    (the full suggested CLAUDE.md is in ${join(sources.workspace, "CLAUDE.md")})`,
-      );
+    const text = readFileSync(claude, "utf8");
+    if (!text.includes("@AGENTS.md") && !text.includes(GUIDE_IMPORT)) {
+      plan.required.push("CLAUDE.md does not import AGENTS.md, so Claude Code will lack the modelling rules. Add the line:  @AGENTS.md");
     }
   }
 
@@ -241,6 +253,7 @@ export function runInit(options: InitOptions): number {
   if (resolve(".") !== target) console.log(`  cd ${options.dir}`);
   console.log("  npm install");
   console.log("  npx orchestration-studio open");
+  console.log("Then open this directory in your AI coding assistant and describe a change (AGENTS.md tells it how to work here).");
   return 0;
 }
 

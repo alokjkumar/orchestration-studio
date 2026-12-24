@@ -567,8 +567,6 @@ export type SystemValidationResult =
 export function validateSystem(raw: unknown): SystemValidationResult {
   const unsafe = findForbiddenKeys(raw);
   if (unsafe.length > 0) return { ok: false, errors: unsafe, warnings: [] };
-  const formatOne = findFormatOneShapes(raw);
-  if (formatOne.length > 0) return { ok: false, errors: formatOne, warnings: [] };
 
   const parsed = SystemSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, errors: formatZodIssues(parsed.error), warnings: [] };
@@ -763,46 +761,6 @@ export function checkMock(operation: ContractOperation, mock: unknown): Validati
     );
   }
   return checkResponse(operation, mock);
-}
-
-/**
- * Definitions in the format before service contracts (format 1) fail validation with
- * these hints, so an assistant can migrate a workspace from the errors alone.
- */
-function findFormatOneShapes(raw: unknown): ValidationIssue[] {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
-  const issues: ValidationIssue[] = [];
-  const { operations } = raw as { operations?: unknown };
-  if (Array.isArray(operations)) {
-    operations.forEach((op, i) => {
-      if (op === null || typeof op !== "object") return;
-      const { response, default: fallback } = op as { response?: unknown; default?: unknown };
-      const looksLikeContract =
-        response !== null && typeof response === "object" && !Array.isArray(response) && Object.keys(response).every((k) => k === "fields" || k === "status");
-      if (response !== undefined && fallback === undefined && !looksLikeContract) {
-        issues.push({
-          path: `operations[${i}].response`,
-          message:
-            'this is a format-1 example response. Rename it to "default" and declare the response contract in "response" ({ "fields": { ... } } and/or { "status": { ... } }). See "Migrating from format 1" in the reference.',
-        });
-      }
-    });
-  }
-  const { nodes } = raw as { nodes?: unknown };
-  if (Array.isArray(nodes)) {
-    nodes.forEach((node, i) => {
-      if (node === null || typeof node !== "object" || (node as { type?: unknown }).type !== "action") return;
-      const { id, action, args, assignTo } = node as { id?: unknown; action?: unknown; args?: unknown; assignTo?: unknown };
-      const fn = typeof action === "string" ? action : "<function>";
-      const key = typeof assignTo === "string" ? assignTo : "<stateKey>";
-      const shownArgs = Array.isArray(args) ? JSON.stringify(args) : "[<value>, <value>]";
-      issues.push({
-        path: typeof id === "string" ? `nodes[${i}] (${id})` : `nodes[${i}]`,
-        message: `the "action" node type was removed in format 2. Use a "stateUpdate" with a computed value: "set": { "${key}": { "${fn}": ${shownArgs} } }, or compute it where it is used. See "Migrating from format 1" in the reference.`,
-      });
-    });
-  }
-  return issues;
 }
 
 export function matchesInputType(value: unknown, type: (typeof INPUT_TYPES)[number]): boolean {

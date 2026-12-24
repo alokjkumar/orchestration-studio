@@ -1,252 +1,140 @@
 # Orchestration Studio
 
-An AI-native prototyping harness that lets Platform Product Managers model, simulate, test and communicate system behaviour without writing code.
+An AI-native environment for designing, simulating and communicating how systems behave.
 
-You describe a proposed system change to Claude Code in plain language. Claude edits a **declarative JSON system definition**, and a **reusable simulation engine** executes it against **scenarios**, producing a full execution trace. A **browser-based workflow interface** shows the definition as a diagram and visualises each run, updating live as the definition changes.
+You describe a change to a system in plain language ("hold large transactions for manual review"). Your AI coding assistant turns it into an edit to a **declarative system prototype**. Orchestration Studio **simulates** the prototype against scenarios, **tests** every expected outcome, and shows it as a **live diagram** you can present to stakeholders. It is built for platform and technical product managers who need to reason about service interactions, failures and business rules before anything is built.
 
-> **Status:** v1.0 release candidate. Orchestration Studio is an installable package that opens **workspaces you own**: a directory of system prototypes, optionally a Git repository, with no framework source code in it. The engine is complete, and the browser workflow interface has Presenter mode, subprocesses and swimlanes. There is no backend, database or external integration. The interface is served only to your own computer, and simulation runs in the browser. All services are deterministic mocks, and no real financial transactions take place.
+**What it is not:**
+- a production workflow or orchestration engine;
+- a programming language or a low-code platform;
+- a replacement for integration testing;
+- just a diagramming tool.
 
-## Installation and workspaces
+Services are deterministic mocks, nothing real is called, and a prototype says nothing about whether real services behave the way it assumes.
 
-Requires Node.js 20.11 or newer. Until it is published to npm, the package is distributed as a tarball built with `npm pack` (see "Framework development").
+## Why
+
+Product teams prototype user interfaces before building them. Platform products have no screens to mock up: their behaviour is in the interactions between services, in what happens when one fails, and in the business rules that decide each outcome. Teams usually capture that behaviour in documents and static diagrams, which can't be run, and which drift from what is built.
+
+An Orchestration Studio prototype is a small, precise model of that behaviour:
+- **executable:** every scenario runs and shows its full trace;
+- **testable:** each business rule is demonstrated by a scenario with an expected outcome;
+- **presentable:** the same model is a diagram you can walk stakeholders through, changing inputs and service responses live.
+
+Because the model is plain JSON with a fixed vocabulary, an AI assistant can edit it reliably from a business description, and you can review the result by running it rather than by reading code.
+
+## Quickstart (about 5 minutes)
+
+You need Node.js 20.11 or newer, and npm. Until Orchestration Studio is published to npm, it is distributed as a package file, `orchestration-studio-<version>.tgz`.
 
 ```sh
-# Create a workspace (a new directory, or an existing repository: nothing is overwritten)
-npx --package ./orchestration-studio-1.0.0-rc.2.tgz orchestration-studio init my-systems \
-    --package-spec file:../orchestration-studio-1.0.0-rc.2.tgz
+PKG=/path/to/orchestration-studio-<version>.tgz
+npx --yes --package "$PKG" orchestration-studio init my-systems --template transaction-processing --package-spec "file:$PKG"
 cd my-systems
 npm install
-npx orchestration-studio open          # http://127.0.0.1:5173, live as you edit systems/
+npx orchestration-studio open
 ```
 
-Once the package is published, `npx orchestration-studio init my-systems` is enough, and `init` pins the exact version in `package.json`.
+`init` creates a **workspace**, a directory of your own, with one example system: transaction processing (account checks, balance, fraud scoring, compliance and a ledger). `open` starts the interface at http://127.0.0.1:5173.
+
+1. In the **Scenario** picker, choose **high-fraud-risk**. The diagram highlights the path the transaction took, and the result is **pending_review** (`high_fraud_risk`).
+2. In the mocked responses, open **Score fraud risk** and change `riskScore` from 95 to 20. The simulation reruns immediately: the transaction now continues through compliance screening and is **accepted**.
+3. Open the **Trace** tab to see each step: the decisions with their values, each service call with its request and response, and each change to state.
+4. Click **Reset to scenario** to go back.
+
+## Your first change with an AI assistant
+
+Leave the interface open and open the `my-systems` directory in your AI coding assistant, such as Claude Code. The workspace's `AGENTS.md` (and `CLAUDE.md`, for Claude Code) tells the assistant how to work there, and points it at the modelling guide installed with the framework.
+
+Then ask, in business terms:
+
+> Hold any transaction of 5,000.00 or more for manual review, with the reason `large_amount`, before fraud scoring. Add scenarios for just below and exactly at the limit.
+
+As the assistant edits `system.json`, the diagram updates live. It should also update `requirements.md` and `scenarios.json`, and run:
+
+```sh
+npx orchestration-studio validate
+npx orchestration-studio test
+```
+
+Review the change in the interface, try the new scenarios, and ask for adjustments. When you're happy, commit the workspace to Git.
+
+## Present it
+
+Switch to **Presenter** in the top bar for screen sharing. It shows a full-width diagram with business labels and a concise outcome banner.
+- **Group outcomes by result** shows every "pending review" outcome as one, with each reason listed and the one reached highlighted.
+- **Show details** reveals step numbers, conditions and service calls.
+- **Adjust scenario** opens the input and mock editors, to answer "what if the fraud service is down?" live.
+
+## Workspaces
+
+A workspace is any directory with a `systems/` directory. Each system is one directory, `systems/<name>/`, holding `system.json` (the definition), `scenarios.json`, `requirements.md` and optionally `presentation.json` (diagram groupings).
+
+- **It's yours.** It contains no framework source. Keep it in its own Git repository, alongside other files if you like.
+- **Version pinned.** `package.json` pins one exact framework version. That version runs your CLI, interface and engine, and its documentation is installed with it.
+- **More systems.** Add a directory under `systems/` (or ask your assistant to); it appears in the interface immediately.
+- **`init` in an existing repository** only adds missing files. It never overwrites or merges anything.
+
+The [user guide](docs/user-guide.md) covers workspaces, upgrading, the interface and testing in detail.
+
+## Commands
+
+Run from inside a workspace.
 
 | Command | What it does |
 |---|---|
-| `orchestration-studio init [dir]` | Creates a workspace, or adds the missing workspace files (`package.json`, `README.md`, `.gitignore`, `CLAUDE.md`) to an existing directory. It **never overwrites or merges** an existing file. Where one lacks something, it prints the change required. A first system is added from `--template starter` (default), `customer-onboarding` (the workshop baseline), `transaction-processing` or `notification-platform`, unless `systems/` already has systems. Other options: `--system <name>`, `--with-tests` (adds vitest for optional custom tests), `--git` (runs `git init`; no remotes), `--package-spec <spec>`. |
-| `orchestration-studio open [dir]` | Opens an existing workspace: serves the interface on **127.0.0.1** (`--port`, `--no-browser`). It never writes any file. |
-| `orchestration-studio validate [dir]` | Checks every system, scenario file and presentation file, using the same checks as the interface. `--system <name>` limits it to one system. |
-| `orchestration-studio test [dir]` | Validates, runs every scenario's expectations, then runs any custom `systems/<name>/*.test.ts` with the workspace's vitest. `--scenarios-only` skips the custom tests. |
-| `orchestration-studio simulate <scenario> --system <name> [--json]` | Runs one scenario and prints its trace. |
-| `orchestration-studio list --system <name>` | Lists a system's scenarios. |
-| `orchestration-studio docs` | Prints where this version's modelling guide and reference are. |
+| `npx orchestration-studio init [dir]` | Create a workspace, or add the missing workspace files to an existing directory. `--template starter` (default), `customer-onboarding`, `transaction-processing` or `notification-platform`; `--system <name>`, `--with-tests`, `--git`, `--package-spec <spec>`. |
+| `npx orchestration-studio open` | Serve the interface on 127.0.0.1 and open it. `--port <n>`, `--no-browser`. |
+| `npx orchestration-studio validate` | Check every system, scenario file and presentation file. `--system <name>`. |
+| `npx orchestration-studio test` | Validate, run every scenario's expectations, then any custom tests. `--system <name>`, `--scenarios-only`. |
+| `npx orchestration-studio simulate <scenario>` | Run one scenario and print its trace. `--system <name>`, `--json`. |
+| `npx orchestration-studio list` | List a system's scenarios. `--system <name>`. |
+| `npx orchestration-studio docs` | Show where this version's guides are installed. |
 
-A workspace looks like this:
+`validate`, `test` and `simulate` exit with 0 on success, 1 on failure and 2 on usage errors, so they can run in CI.
 
-```
-my-systems/
-  package.json      pins orchestration-studio exactly ("devDependencies")
-  CLAUDE.md         instructions for an AI assistant; imports the installed, version-matched docs
-  README.md  .gitignore
-  systems/<name>/   system.json, scenarios.json, requirements.md, presentation.json?, <name>.test.ts?
-```
+## Privacy: what runs where
 
-- **Single- and multi-system.** A workspace always uses `systems/<name>/`, so a single-system workspace has one entry. Add directories to make it multi-system.
-- **Versions.** The pinned version is what runs: a global or `npx` copy of the CLI hands the command to the workspace's own installed copy. To upgrade, run `npm install -D --save-exact orchestration-studio@<version>`, then `npx orchestration-studio test`.
-- **Existing definitions** need no migration. Copy `systems/<name>/` into a workspace as is. A custom system test that imports `../../engine/...` needs its imports changed to `orchestration-studio` / `orchestration-studio/testing` (see the [modelling guide](docs/modelling-guide.md#testing)).
-- **AI assistants.** The workspace's `CLAUDE.md` is a thin pointer to `docs/modelling-guide.md` and `docs/reference.md`, installed in `node_modules/orchestration-studio/dist/docs/`. These are plain Markdown and usable by any assistant. The package itself has no AI dependency.
-- **Privacy and security.** `open` listens on 127.0.0.1 only and accepts only requests addressed to it (Host and Origin checks). It is read-only, and it serves only the built interface and `systems/<name>/{system,scenarios,presentation}.json`. Symbolic links inside `systems/` are not followed. No other workspace file is read or served. Nothing is uploaded, there is no telemetry, and the interface makes no outbound requests.
+**Orchestration Studio runs on your machine.**
+- `open` listens on 127.0.0.1 only and accepts only requests addressed to it. It is read-only, and serves only the built interface and the files `systems/<name>/{system,scenarios,presentation}.json`. Symbolic links are not followed.
+- Simulation runs in your browser.
+- There is no telemetry, no account, and the framework makes no outbound requests.
 
-## Framework development
+**Your AI assistant is a separate product.** Whatever it reads, including your system definitions and requirements, is processed under that assistant's terms, typically on its provider's servers. Keep confidential details out of a workspace unless your assistant is approved for them.
 
-This repository is the framework itself. Its `systems/` directory holds the example systems, which double as the package's example templates.
+**Custom tests are code.** Workspace files are data, except optional `*.test.ts` files, which `test` runs with your user's permissions. `test --scenarios-only`, `validate` and `open` never run them. Review tests you didn't write before running `test`.
 
-```sh
-npm ci                                            # installs exact versions from package-lock.json
-npm test                                          # run all automated tests
-npm run typecheck                                 # TypeScript type checking
-npm run simulate -- --list                        # list scenarios of the default system
-npm run simulate -- <scenario>                    # run a scenario and print its trace
-npm run simulate -- <scenario> --json             # print the raw result as JSON
-npm run simulate -- <scenario> --system <dir>     # use another system directory (or a system name)
-npm run dev                                       # the workflow interface on this repo's systems/ (http://localhost:5173)
-npm run build                                     # build the package into dist/ (interface, engine, CLI, types, templates, docs)
-npm run cli -- <command>                          # run the CLI from source
-npm pack                                          # build and pack orchestration-studio-<version>.tgz
-npm run test:acceptance                           # pack, install into a separate temporary workspace and test it end to end
-```
+## Limitations
 
-`npm run simulate` (like `orchestration-studio simulate`) exits with:
-- `0` if the result meets the scenario's expectations
-- `1` if it does not
-- `2` for usage, file or validation errors
+Orchestration Studio models behaviour at the level a product conversation needs. By design:
+- Services are mocks. A mock can return a different response on each call, but responses cannot depend on the request's content or on time.
+- Retries are immediate (no delays or backoff). Waits are for one declared event: there are no timeouts, "any of several events" waits or parallel branches.
+- State, requests and responses are flat records of primitive values. There are no lists and no iteration.
+- The interface is read-only: you change systems through their files (or your assistant), not by editing the diagram.
 
-The default system is `systems/transaction-processing`. The printed report has the following shape (abridged, with placeholders):
+The [reference](docs/reference.md) lists the full vocabulary and its limits. A request it can't express is reported as such, rather than worked around.
 
-```
-Execution trace
-   <step>. <nodeType>  <label>  [<owning component>]
-        <what the node did: resolved condition, service call and response, state change, ...>
-        <via> → <next node id>
-   ...
-State changes
-  step <n>  <node id>  <key>: <before> → <after>
+## Compatibility
 
-Outcome:   <RESULT> (reason: <reason>) after <n> steps
-Final state: <key>=<value> ...
-Expectation: met | not met (with each unmet expectation listed)
-```
+- **Node.js:** 20.11 or newer.
+- **Verified:** macOS on Apple silicon, with Node.js 20.20, 22.19 and 24.8, using the end-to-end package test (install, init, validate, test, open).
+- **Intended but not yet verified:** Linux and Windows. The code avoids platform-specific behaviour, but the end-to-end test has not been run there.
+- **Browsers:** current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more.
 
-For the current behaviour of a system, read its `requirements.md` or run its scenarios. This README describes only the format.
+## Documentation
 
-### Using the engine from code
+| Document | For |
+|---|---|
+| [User guide](docs/user-guide.md) | Workspaces, working with an AI assistant, the interface, testing and every command. |
+| [Modelling guide](docs/modelling-guide.md) | How systems are modelled: principles, workflow and conventions. Your assistant reads it; it is worth reading yourself. |
+| [Reference](docs/reference.md) | The complete definition, scenario and result format, and the programmatic API. |
+| [Changelog](CHANGELOG.md) | Changes in each release. |
 
-```ts
-import { simulate, checkExpectations, resume } from "orchestration-studio"; // "./engine/index" inside this repo
+The guides are installed with the framework, matching its version: `npx orchestration-studio docs` shows where.
 
-// input: values for declared input fields (others use defaults)
-// mocks: per-operation response overrides for this run only
-const result = simulate(systemJson, { input: { amount: 2500 }, mocks: { getBalance: { availableBalance: 1000 } } });
-if (result.status === "completed") console.log(result.outcome.result, result.outcome.reason);
-const failures = checkExpectations(result, scenario.expect); // [] when every expectation is met
+## Contributing
 
-// A run that reaches a wait node with no event to deliver is suspended. resume() continues it:
-// pure, and the same checkpoint can be resumed any number of times (e.g. to explore alternatives).
-if (result.status === "suspended") {
-  const next = resume(systemJson, result.checkpoint, { event: "emailVerified", payload: { outcome: "verified" } });
-  if (next.accepted) console.log(next.result.status); // "completed", "error" or "suspended" again
-  else console.log(next.rejection.code);            // e.g. UNEXPECTED_EVENT: nothing advanced
-}
-```
-
-## Workflow interface
-
-`orchestration-studio open` (or `npm run dev` in this repo) starts a local browser interface for exploring systems. It runs the same engine in the browser. The local server only supplies the workspace's system files; it has no simulation logic and saves nothing.
-
-- **Discovery.** Every `systems/<dir>/` that contains a `system.json` appears in the System picker, with its scenarios in the Scenario picker. Adding a system needs no frontend change.
-- **Diagram.** The definition is drawn as a directed graph with automatic layout (vertical or horizontal), so definitions contain no coordinates.
-  - Node types differ by shape and label. Binary decision branches are labelled `true` / `false`; `match` and `rules` decisions draw one arrow per case or rule, labelled from the definition. Component ownership is shown as coloured chips.
-  - A service node with a retry policy carries a "↻ up to N attempts" badge, and after a run the attempts it made ("attempt 2/3", "retries exhausted").
-  - The executed path is highlighted with step numbers, and untaken nodes are faded.
-  - Toolbar: **Workflow / Swimlanes**, **Collapse all / Expand all** (subprocesses), **Full workflow / Executed path only**, **Vertical / Horizontal**, **Fit**, **Fit executed path**. The controls are independent of one another.
-  - The initial view starts at the trigger at a legible zoom for screen sharing.
-- **Simulation controls.** Inputs are generated from the system's input metadata, and every service operation has a mocked response you can customise.
-  - **Mocked responses follow the operation's contract.** Each call has a status picker (labels from the contract); choosing a status shows exactly that status's fields, with typed controls, dropdowns for declared values and a present/absent switch for optional fields. A response that breaks the contract is flagged at its field and the simulation stops with `INVALID_SCENARIO`. Event payloads use the same typed controls.
-  - **Advanced options** expose omitted inputs, raw JSON values, fields outside the contract and per-field types (text, number, true/false, null, JSON, or **missing**), to reproduce a contract error. Null and absent fields stay distinct.
-  - **Response sequences.** "Respond differently on each call" turns an operation's mock into an ordered list: Call 1, Call 2, and so on. Each call is edited with the same field editor, so no JSON is needed.
-    - Calls can be added, removed and reordered. A sequence always keeps at least one call.
-    - "Use for every call" on a chosen call goes back to a fixed response, keeping exactly that call's response.
-    - The card says whether the mock is a "fixed response", a "sequence of 1" (a second call stops the simulation) or a "sequence of N".
-  - **Reset to scenario** discards temporary edits. Edits are never written to disk.
-- **Live simulation.** The result is recomputed instantly whenever the definition, the scenario or an input changes; there is no Run button.
-  - A **business outcome** (any `result`, such as `accepted` or `pending_review`) is shown separately from a **simulation error** (the engine could not execute the definition).
-  - While any input is malformed (e.g. `12a` in a number field), no result is shown.
-  - Scenario expectations are checked when the scenario is unmodified.
-  - Service calls show their resolved **request** and **response**. The response's source is shown as default, fixed scenario response, or "sequence response 2 of 3". The trace and inspector number an operation's calls ("call #2", counted across every step that calls it). Nodes, call stubs and collapsed subprocesses show "×N" when they made a call more than once, counting only their own calls.
-- **Live updates.** Edits to `systems/*/system.json`, `scenarios.json` and `presentation.json` appear without a reload. The server watches `systems/` and pushes each new state of the files, in order (an older snapshot can never replace a newer one). A `presentation.json` edit only redraws the diagram; it never touches the simulation session. This includes new or deleted system directories.
-  - Temporary edits are reconciled with the change:
-    - values you haven't changed reload from the scenario file;
-    - new inputs and operations are added;
-    - removed ones are dropped;
-    - your edits are kept while still compatible;
-    - every discarded edit is announced in a banner.
-  - A temporarily invalid file shows the last valid diagram, dimmed, with its errors, and no simulation result. A file that exists but can't be read is reported the same way. It is never treated as deleted.
-  - **Connection.** If the server stops or the connection drops, a banner marks the definition and the simulation as possibly out of date. Events can't be delivered to a suspended run until the reconnected server has confirmed the latest files, which are then reconciled as above.
-  - **Workspace identity.** The top bar shows the workspace name and framework version; hovering shows the workspace's location.
-- **Workspace and Presenter modes.** The switch in the top bar changes only how the system is shown. Both modes share one simulation: the selected scenario, temporary inputs and mocked responses survive a mode switch. Each mode remembers its own view preferences (layout, collapse state, path view, direction).
-  - **Workspace** is the detailed interface: simulation controls, trace, node inspector and state.
-  - **Presenter** is for stakeholder screen sharing. Outcomes with the same result are grouped into one business outcome ("Rejected"), listing each reason and highlighting the one reached; the executed path is kept. Toggle it with **Group outcomes by result**. Workspace always shows each outcome separately. It has a full-width canvas, large business labels, subprocesses collapsed on first use, a concise outcome banner (outcome, reason, ✓/✗ against the scenario) and no technical detail. **Show details** reveals step numbers, conditions and service calls. **Adjust scenario** opens the same input and mock editors in a drawer. `#/<system>/<scenario>?mode=presenter` opens Presenter directly.
-- **Subprocesses.** An optional `presentation.json` groups related steps into business-level subprocesses (see [Presentation metadata](docs/reference.md#presentation-metadata-presentationjson)).
-  - A collapsed subprocess is one node. It is highlighted when any of its steps ran, and in Workspace it says how many of its steps ran and by which step it left. Its exits keep their targets; labels on them come from the metadata only.
-  - Expanding one subprocess keeps it in place on screen. An expanded subprocess is drawn as a frame around its steps, or as a header tag on its first step when a frame would also enclose unrelated steps.
-  - The Subprocess inspector lists the steps inside (with their step numbers in this run) and every exit, marking the one taken.
-- **Swimlanes.** One lane per component in the registry, in definition order. Each node sits in the lane of the component that **owns** it. A service call is drawn as a dashed arrow from the calling node to an *operation* pill in the **target** component's lane. The pill means "this operation was called (mocked)". It is not a workflow step, so the diagram never suggests that processing happens inside the target unless the definition gives that component nodes of its own. A pill is highlighted only when its underlying service call ran. In *Executed path only* view, calls that did not run are omitted. Swimlanes work collapsed and expanded.
-- **Browsers.** Current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more. It isn't designed for mobile.
-
-## Project structure
-
-```
-engine/            reusable engine; knows nothing about any example system
-  index.ts         public API of the package ("orchestration-studio")
-  schema.ts        Zod schemas, supported vocabulary, validateSystem(), validateScenarioFile()
-  types.ts         definition, trace and result types
-  simulator.ts     simulate(), resume(), checkExpectations()
-testing/index.ts   "orchestration-studio/testing": loadSystemDir() etc. for optional custom system tests
-cli/               the orchestration-studio command (Node only)
-  main.ts          argument parsing, version delegation
-  commands/        init, open, validate, test, simulate/list
-  workspace/       workspace resolution, allowlisted file scan, watcher, local server, file API, Vite dev plugin
-templates/         workspace scaffolding (workspace/) and the starter system (starter/)
-docs/              modelling guide and definition reference (shipped, version-stamped, in dist/docs)
-systems/           example systems; also the source of the packaged example templates
-  transaction-processing/
-    system.json    example system definition
-    scenarios.json example scenarios with expectations
-    requirements.md business rules in plain language
-    presentation.json optional business-level subprocess groupings (display only)
-    transaction-processing.test.ts  business invariants of this system (optional; travels with the directory)
-tests/
-  engine.test.ts, validation.test.ts   framework tests: inline systems and frozen fixtures only
-  workspace-*.test.ts, cli-*.test.ts   framework tests of the file API, server and CLI (temporary workspaces)
-  fixtures/                            frozen definitions used by framework tests (never edited for business changes)
-  systems.test.ts                      runs every scenario of every system in systems/
-  boundaries.test.ts                   enforces that framework tests never read systems/
-scripts/           simulate.ts (repo CLI wrapper), build-package.ts, audit-package.ts, acceptance.sh
-web/               workflow interface (React, Vite, React Flow, dagre); no business logic
-  src/lib/         pure, unit-tested logic: discovery, graph, layout, execution overlay,
-                   run configuration, reconciliation, session sync, presentation metadata
-                   (presentation), subprocess collapse (collapse), swimlanes, view state,
-                   workspace source protocol (workspaceSource)
-  src/components/  React components
-```
-
-The definition format, scenarios and results are specified in [docs/reference.md](docs/reference.md). How to change a system is in [docs/modelling-guide.md](docs/modelling-guide.md).
-
----
-
-## Format 2 (modelling abstractions)
-
-Format 2 raises the level at which systems are modelled. It is a breaking change for definitions; `validate` reports each format-1 shape with a hint, and [docs/migration-v2.md](docs/migration-v2.md) walks through the migration.
-
-- **Service contracts** (required): every operation declares its request and responses (statuses, typed fields, allowed values, ranges, optional fields); the example response becomes `default`. Mocks that break a contract are `INVALID_SCENARIO`, so workflows no longer need type and range guards.
-- **Decisions**: compound conditions (`all`, `any`, `not`, short-circuiting), `match` on one value with static exhaustiveness checking, and first-match `rules`.
-- **Retry policies** on service nodes (`retry: { on, maxAttempts }`), scoped to one visit of the node. They model repeated mocked calls, not production idempotency.
-- **Computed values** (`add`, `subtract`, nestable) wherever a value is used; the `action` node is removed. Outcomes can `set` state.
-- **Scenarios** can assert `calls` and `callOrder`.
-- **Interface**: N-way decision edges, retry badges and attempts, contract-driven mock and event editors, and Presenter grouping of outcomes by result.
-- **Example systems** are restructured with these constructs (onboarding: 29 → 14 nodes; transaction processing: 39 → 24; notification: 34 → 21) with the same outcomes, reasons, business state and service calls. Malformed-response scenarios became contract checks; see each system's `requirements.md`, "Service contracts".
-
-## Known limitations
-
-- Mock responses can vary by call (mock sequences), but not by input or request content, or with time.
-- State, requests, responses and payloads are flat and hold primitives only. There are no lists or nested objects, and no iteration over collections.
-- The only functions are `add` and `subtract`.
-- There is no general loop construct: retries and polling use `retry`, other loops are cycles bounded by `maxSteps`. Retries are immediate (no delay or backoff).
-- The engine doesn't enforce that a state key keeps the same value type across writes.
-- Asynchronous execution is limited to suspending at a wait node for one declared event and resuming with `resume()`. There are no timeouts on waits, no "any of several events", no events buffered before their wait, no correlation between runs, no parallel branches and no real-time behaviour. Suspended runs are not persisted.
-- An earlier call's response can't be referenced once the operation has been called again: `responses.<op>` holds the latest.
-
-### Workflow interface (Phase 3, milestone 1)
-
-- The interface needs its local server (`orchestration-studio open` or `npm run dev`); the built files alone show no systems.
-- Large, mostly linear workflows are tall. The initial view favours legibility, so use **Fit workflow** for the overview.
-- The diagram is read-only. Nodes cannot be dragged and definitions cannot be edited in the browser.
-- Temporary edits live only in the browser tab. Reloading the page restores the selected scenario.
-- No sequence diagrams or current-versus-proposed comparison yet.
-
-### Asynchronous execution in the interface
-
-- A suspended run shows the waiting node (amber, "waiting") and a card to send the awaited event; Presenter shows the same card on the canvas. Advanced options let you pick any declared event or send raw JSON, to show that the engine rejects it.
-- Sending an event calls `resume()`; the continued run replaces the live run on screen until **Restart simulation** (fresh run, current configuration, injected events discarded). **Reset to scenario** still restores the scenario's configuration.
-- A continued run is discarded, with a notice, when the definition or scenario file changes, or when the run configuration changes. It is kept across presentation-only changes and mode, layout and collapse changes. Injected events are not replayed against a new definition.
-- A double click on **Send** delivers the event once, and an event is only delivered to the exact suspension on screen.
-- A resumption is drawn as "⏸ 3 → ▶ 4" in details; a wait node's step count includes only its visits.
-
-### External workspaces (v1.0)
-
-- One workspace per `open`. There is no project manager or list of recent workspaces; run `open` once per workspace, on different ports if several at once.
-- `systems/` and each `systems/<name>/` must be real directories: symbolic links are not followed. A symlinked system is listed as unreadable.
-- The bundled type declarations use extensionless imports, so editor types for custom tests need `moduleResolution: "Bundler"` (the scaffolded `tsconfig.json` sets it).
-- Change detection uses recursive file watching with a 2-second rescan as a fallback, so on filesystems where watching is unsupported, updates can take up to 2 seconds.
-- Windows is supported in the code but was not independently verified for v1.0.
-
-### Presenter mode and subprocesses (Phase 3, milestone 2)
-
-- Subprocesses cannot be nested or overlap, and each belongs to one component.
-- View preferences (mode aside) are not in the URL; a reload restores the mode, system and scenario.
-- In swimlanes, an edge between nodes of different components is drawn as a simple step route, which may cross other nodes. In the example systems every node belongs to the orchestrating component, so this does not occur. Tracked in [BACKLOG.md](BACKLOG.md).
-- Repeated calls are shown as "×N". A service node counts its own runs. A call stub or collapsed subprocess counts the runs of the service nodes behind it. The operation's run-wide call number appears per call in the trace and inspector ("call #2").
-- An expanded subprocess's steps are not forced together in the layout (the expanded layout is the original one). When they are interleaved with other steps, only a header tag marks the subprocess.
+To work on the framework itself, see `CONTRIBUTING.md` in the source repository.
 
 ## License
 

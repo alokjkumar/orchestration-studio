@@ -74,9 +74,9 @@ Input that is malformed (missing fields or wrong types) is refused before the fl
 | `fallbackUsed` | false | True when the platform switched from SMS to email. |
 | `fallbackReason` | null | `sms_not_permitted` or `sms_failed` when a fallback was used. |
 
-## Simplifications (Phase 1)
+## Simplifications
 
-- Mocked services return one fixed response per run. The response does not depend on the recipient or the message.
+- Mocked responses do not depend on the recipient or the message. The scenarios give each service one fixed response.
 - Timeouts are modelled as a response value. No real time passes.
 - Only SMS and email are supported. There are no retries, no queueing, no delivery receipts and no rate limiting.
 
@@ -90,4 +90,4 @@ Each operation declares its response contract in `system.json`:
 | Send SMS | `delivered` (`messageId`), `failed`, `timeout` |
 | Send email | `delivered` (`messageId`), `failed`, `timeout` |
 
-The workflow relies on these contracts and does not re-check types. *(Changed in format 2:)* a mocked response that breaks one (an opt-in such as `"yes"`, or an SMS response with no status) used to be handled as `preferences_unavailable` or as a failed SMS. It is now a configuration error: the scenario is rejected with `INVALID_SCENARIO` before it runs. These cases are checked in `notification-platform.test.ts` ("service contracts").
+The workflow relies on these contracts and does not re-check types. A mocked response that breaks one (an opt-in such as `"yes"`, or an SMS response with no status) is a configuration error: the scenario is rejected with `INVALID_SCENARIO` before it runs. These cases are checked in `notification-platform.test.ts` ("service contracts").

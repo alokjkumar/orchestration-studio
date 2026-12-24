@@ -37,7 +37,7 @@ echo "Workspace area: $T"
 step "1. init a new workspace from the tarball (npx), pinning the tarball"
 npx --yes --package "./$TGZ" orchestration-studio init ws --system demo --with-tests --package-spec "file:../$TGZ" > init.log
 grep -q "Created a new Orchestration Studio workspace" init.log || fail "init did not report a new workspace"
-for f in package.json README.md .gitignore CLAUDE.md tsconfig.json systems/demo/system.json systems/demo/scenarios.json systems/demo/requirements.md systems/demo/presentation.json systems/demo/demo.test.ts; do
+for f in package.json README.md .gitignore AGENTS.md CLAUDE.md tsconfig.json systems/demo/system.json systems/demo/scenarios.json systems/demo/requirements.md systems/demo/presentation.json systems/demo/demo.test.ts; do
   [ -f "ws/$f" ] || fail "init did not create $f"
 done
 pass "init created the workspace files and the starter system 'demo'"
@@ -73,17 +73,20 @@ npx orchestration-studio init ../plain > /dev/null
 [ "$(node -p "require('../plain/package.json').devDependencies['orchestration-studio']")" = "$VERSION" ] || fail "init does not pin the exact version"
 pass "a default init pins exactly $VERSION"
 
-step "4b. the generated CLAUDE.md resolves the installed, version-matched docs"
-IMPORTS="$(grep -E '^@' CLAUDE.md | sed 's/^@//')"
-[ "$(echo "$IMPORTS" | grep -c .)" = "2" ] || fail "expected 2 @imports in CLAUDE.md, found: $IMPORTS"
+step "4b. the generated AGENTS.md resolves the installed, version-matched docs; CLAUDE.md imports AGENTS.md"
+grep -qx '@AGENTS.md' CLAUDE.md || fail "CLAUDE.md does not import AGENTS.md"
+IMPORTS="$(grep -E '^@' AGENTS.md | sed 's/^@//')"
+[ "$(echo "$IMPORTS" | grep -c .)" = "2" ] || fail "expected 2 @imports in AGENTS.md, found: $IMPORTS"
 for doc in $IMPORTS; do
-  # Claude Code resolves @imports relative to the file that contains them (the workspace root).
-  [ -f "$doc" ] || fail "CLAUDE.md imports $doc, which does not exist in the workspace"
+  # @imports resolve relative to the file that contains them (the workspace root).
+  [ -f "$doc" ] || fail "AGENTS.md imports $doc, which does not exist in the workspace"
+  grep -qF "\`$doc\`" AGENTS.md || fail "AGENTS.md does not name $doc in plain text for assistants without @imports"
   head -1 "$doc" | grep -qF "Orchestration Studio $VERSION." || fail "$doc is not the $VERSION documentation"
   case "$(cd "$(dirname "$doc")" && pwd -P)" in "$T/ws/node_modules/orchestration-studio/"*) ;; *) fail "$doc resolves outside the installed package";; esac
 done
 grep -q "## Modelling systems\|## Changing a system's behaviour" "$(echo "$IMPORTS" | head -1)" || fail "the modelling guide has no workflow section"
-pass "CLAUDE.md imports $(echo $IMPORTS | tr '\n' ' ')— both exist in the installed package and are stamped $VERSION"
+npx orchestration-studio docs | grep -o '/[^ ]*\.md' | while read -r doc; do [ -f "$doc" ] || fail "docs lists $doc, which does not exist"; done
+pass "AGENTS.md imports $(echo $IMPORTS | tr '\n' ' ')— both exist in the installed package and are stamped $VERSION; every file 'docs' lists exists"
 
 step "5. validate and test (scenarios + custom TypeScript test via orchestration-studio/testing)"
 npx orchestration-studio validate > validate.log || { cat validate.log; fail "validate failed"; }

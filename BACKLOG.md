@@ -19,7 +19,7 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
   - a decision whose branches lead to nodes owned by different components;
   - a collapsed subprocess with an exit to another lane.
 - Automated checks in `web/src/lib/swimlanes.test.ts` assert, in both directions, collapsed and expanded, that no cross-lane edge route intersects a node or call stub that is not its source or target.
-- README "Known limitations (Phase 3, milestone 2)" is updated.
+- The interface's known limitations (in `docs/user-guide.md` if any are listed there) are updated.
 
 ## Packaging and workspaces (v1.0)
 
@@ -41,7 +41,10 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 **Done when:**
 - `"private": true` is removed;
-- the README install section is switched to `npx orchestration-studio init`;
+- the quickstart and install instructions are switched from the tarball to the registry (`npx orchestration-studio init`): `README.md`, `docs/user-guide.md` ("Versions") and `templates/workspace/README.md` ("Upgrading");
+- `package.json` has `repository`, `homepage` and `bugs`, and the README's documentation links are absolute links to the tagged release (`…/blob/v<version>/docs/…`), so they work on the npm page;
+- `SECURITY.md` names a security contact;
+- the repository's history is reviewed before it is made public: design plans were committed under `.claude/plans/` before 1.0.0 and remain in the history;
 - the package name is checked for availability;
 - the acceptance test is run against a registry install (e.g. a local registry such as Verdaccio) as well as the tarball.
 

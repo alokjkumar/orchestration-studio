@@ -2,7 +2,23 @@
 
 How to create and change system prototypes. It is written for whoever edits the definitions: a PM, an engineer, or an AI assistant acting on their behalf. It is plain Markdown and doesn't assume any particular assistant.
 
-The complete format is in the [definition reference](reference.md). This guide covers the workflow and the rules that most often trip up an edit.
+The complete format is in the [definition reference](reference.md). This guide covers the principles, the workflow and the rules that most often trip up an edit.
+
+## Principles
+
+A system prototype describes **how a system behaves**, at the level a product conversation needs, so that it can be simulated, tested and shown. It is not an implementation.
+
+- **Model behaviour, not implementation.** Each node is a business step: a service interaction, a business decision, a business record or an outcome. Leave out plumbing such as type checks, counters and status bookkeeping.
+- **Trust declared contracts.** Each operation declares what it can return. The engine rejects anything else before it reaches the workflow, so the workflow never re-checks it.
+- **Keep three kinds of failure apart.** A response that breaks a contract is a scenario error. A technical failure (`timeout`, `unavailable`) and a business answer (`declined`) are declared statuses that the workflow routes to an outcome.
+- **One decision per business question.** Use compound conditions and multi-way decisions rather than chains of yes/no checks.
+- **Declare policies.** A retry is a property of the service call, not a loop you build.
+- **Record business state, not the outcome twice.** State holds data the business cares about (a balance, an ID). The outcome, with its reason, is the result.
+- **Keep interactions, ownership and decisions explicit.** Every call names its target component and operation; every step names the component that owns it.
+- **Show behaviour with scenarios.** Each rule is demonstrated by a scenario with an expected outcome, state and calls.
+- **Present without changing behaviour.** Groupings for the diagram (`presentation.json`) never affect simulation.
+
+A simulation is a model. Services are deterministic mocks, and nothing real is called. A behaviour that holds in the simulator, such as a retry, says nothing about whether the real service supports it (see "Simulation is not production" in the reference).
 
 ## The model
 
@@ -64,7 +80,6 @@ To create a new system, add a new directory under `systems/` with at least `syst
   - `stateUpdate`: `set: { <stateKey>: <value> }`, `next`.
   - `wait`: `event` (a declared event id), `next`. The run suspends here until the event is delivered (scenario `events`, or in the interface).
   - `outcome`: `result` (any string), optional `reason`, optional `set: { <stateKey>: <value> }` written as the run ends. There must be at least one.
-  - There is no `action` node (format 1): compute values instead.
 - **Values.** A value is `{ "value": <literal> }`, `{ "ref": "input.x" | "state.x" | "responses.<operationId>.<field>" | "events.<eventId>.<field>" }`, or a computation `{ "add": [<value>, <value>] }` / `{ "subtract": [<value>, <value>] }` (safe integers, nested at most 3 levels).
   - A `responses.*` reference is only valid after that operation's service node has run on the current path; an `events.*` reference only after that event has been received. A field declared only under some statuses can only be read when the response has one of them: route on the status first.
   - Operators are `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `hasType`. For `in`, `right` is `{ "value": [ ... ] }`. For `hasType`, `left` is a reference and `right` is `{ "value": "number" | "string" | "boolean" | "null" | "missing" }`; with contracts it is only needed to test an optional field.
@@ -93,7 +108,7 @@ To create a new system, add a new directory under `systems/` with at least `syst
 
   A call after the last entry stops the run with `MOCK_SEQUENCE_EXHAUSTED`: the engine never repeats the last entry or falls back to the default. So a 1-entry sequence is not the same as a fixed response.
 - **Events and waits.** A wait node needs a declared event in top-level `events`: `{ id, label, description?, payload: { <field>: { type, label, description?, values?, default? } } }`. Every payload field is required on delivery (`default` only pre-fills the interface). Model alternative results as a payload field with `values` plus a `match`, never as separate engine behaviour.
-  - Scenarios list `events` in order (`[{ "event": "emailVerified", "payload": { … } }]`), delivered one per suspension. Assert a pause with `"expect": { "suspended": { "node": "<wait id>" } }` (exactly one of `outcome`, `error`, `suspended`).
+  - Scenarios list `events` in order (`[{ "event": "paymentAuthorised", "payload": { … } }]`), delivered one per suspension. Assert a pause with `"expect": { "suspended": { "node": "<wait id>" } }` (exactly one of `outcome`, `error`, `suspended`).
   - A wrong event is `UNEXPECTED_EVENT`, a bad payload `INVALID_EVENT`, and leftover events after an outcome `UNEXPECTED_EVENT`. A previous event never satisfies a later wait.
   - The resumption is a lifecycle trace entry (`resume`), not a second visit of the wait node; both consume a step.
 - **Input.** A new input needs `{ type, label, description?, default? }`. Money is in integer minor units, using type `integer`. Keep business validation of input (empty, unsupported currency) in the workflow as decisions: rejecting a request is business behaviour.
@@ -169,7 +184,6 @@ describe.each(scenarios.map((s) => [s.name, s] as const))(`${name}: %s`, (_n, sc
 - `loadSystemDir(dir)` validates the system and its scenarios and throws with every problem listed. It never uses a relative path into the framework, so the directory can be copied between workspaces.
 - They need `vitest` in the workspace (`init --with-tests` adds it, or run `npm install -D vitest`).
 - **Custom tests are code.** `orchestration-studio test` runs them with your user's permissions, so review tests you didn't write before running them. `test --scenarios-only` skips them. Opening a workspace in the browser never runs them.
-- Older system tests that import `../../engine/...` or `../../tests/system-helpers` need their imports changed to the form above.
 
 ## Workspaces
 
