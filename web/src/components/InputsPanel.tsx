@@ -1,4 +1,4 @@
-import type { InputField, SystemDefinition } from "../../../engine/types";
+import type { InputField, Primitive, SystemDefinition } from "../../../engine/types";
 import type { InputDraft, RunConfig } from "../lib/runConfig";
 import { isInputOverridden } from "../lib/runConfig";
 
@@ -69,7 +69,8 @@ export function InputRow({
   payload = false,
 }: {
   id: string;
-  field: InputField;
+  /** An input, or an event payload field (which may declare its allowed values). */
+  field: InputField & { values?: Primitive[] };
   draft: InputDraft;
   overridden: boolean;
   advanced: boolean;
@@ -116,6 +117,23 @@ export function InputRow({
             Custom value <code>{draft.text}</code> <span className="hint">(edit in advanced options)</span>
           </div>
         )
+      ) : field.values && field.values.length > 0 ? (
+        <select
+          id={inputId}
+          value={draft.mode === "value" ? draft.text : ""}
+          onChange={(e) => onChange(e.target.value === "" ? { mode: "omitted" } : { mode: "value", text: e.target.value })}
+          aria-invalid={!!problem}
+        >
+          <option value="">{defaultText !== undefined ? `Default (${defaultText})` : "Not set"}</option>
+          {draft.mode === "value" && draft.text !== "" && !field.values.some((v) => String(v) === draft.text) && (
+            <option value={draft.text}>{draft.text} — not an allowed value</option>
+          )}
+          {field.values.map((v) => (
+            <option key={String(v)} value={String(v)}>
+              {String(v)}
+            </option>
+          ))}
+        </select>
       ) : field.type === "boolean" ? (
         <select
           id={inputId}
