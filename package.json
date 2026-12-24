@@ -2,7 +2,17 @@
   "name": "orchestration-studio",
   "version": "1.0.0-rc.2",
   "private": true,
-  "description": "AI-native prototyping harness for modelling and simulating system behaviour from declarative definitions.",
+  "description": "An AI-native environment for designing, simulating and presenting how systems behave: declarative system prototypes, a deterministic simulator and a live workflow interface.",
+  "keywords": [
+    "system-design",
+    "simulation",
+    "workflow",
+    "prototyping",
+    "product-management",
+    "orchestration",
+    "ai-assisted",
+    "diagram"
+  ],
   "license": "MIT",
   "author": "Alok Kumar",
   "type": "module",
@@ -33,7 +43,8 @@
     "dist/templates",
     "dist/docs",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "test": "vitest run",

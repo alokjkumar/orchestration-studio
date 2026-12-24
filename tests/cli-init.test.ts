@@ -47,7 +47,9 @@ describe("init: new workspace", () => {
     expect(pkg.name).toBe("my-systems");
     expect(pkg.private).toBe(true);
     expect(pkg.scripts).toEqual({ open: "orchestration-studio open", validate: "orchestration-studio validate", test: "orchestration-studio test" });
-    expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toContain("@node_modules/orchestration-studio/dist/docs/modelling-guide.md");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("@node_modules/orchestration-studio/dist/docs/modelling-guide.md");
+    expect(readFileSync(join(dir, "AGENTS.md"), "utf8")).toContain("@node_modules/orchestration-studio/dist/docs/reference.md");
+    expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toMatch(/^@AGENTS\.md$/m);
     expect(readFileSync(join(dir, "README.md"), "utf8")).toContain(`# my-systems`);
     expect(readFileSync(join(dir, ".gitignore"), "utf8")).toContain("node_modules/");
     expect(existsSync(join(dir, "tsconfig.json"))).toBe(false);
@@ -102,6 +104,7 @@ describe("init: existing repository", () => {
     writeFiles(dir, {
       "package.json": JSON.stringify({ name: "team-repo", scripts: { build: "make" } }, null, 2),
       "CLAUDE.md": "# Our own instructions\n",
+      "AGENTS.md": "# Our own agent instructions\n",
       "README.md": "# Our repo\n",
       ".gitignore": "dist/\n",
       "src/app.ts": "export {};\n",
@@ -118,7 +121,8 @@ describe("init: existing repository", () => {
     const text = printed();
     expect(text).toMatch(/Initialised the existing directory/);
     expect(text).toContain(`npm install -D --save-exact orchestration-studio@${version}`);
-    expect(text).toContain("CLAUDE.md does not reference the Orchestration Studio modelling guide");
+    expect(text).toContain("AGENTS.md does not reference the Orchestration Studio modelling guide");
+    expect(text).toContain("CLAUDE.md does not import AGENTS.md");
     expect(text).toContain(".gitignore does not ignore node_modules/");
     expect(text).toMatch(/Action required/);
   });

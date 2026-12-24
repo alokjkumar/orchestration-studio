@@ -30,7 +30,7 @@ import { runTest } from "./commands/test";
 import { runValidate } from "./commands/validate";
 import { frameworkPackage, resolveWorkspace, WorkspaceError, type Workspace } from "./workspace/resolve";
 
-const HELP = `Orchestration Studio: model and simulate system behaviour from declarative definitions.
+const HELP = `Orchestration Studio: design, simulate and present how systems behave, in a local workspace.
 
 Usage: orchestration-studio <command> [options]
 
@@ -45,7 +45,7 @@ Commands:
                              --system <name> --scenarios-only (skip custom tests, which run workspace code)
   simulate <scenario>        Run one scenario and print its trace.  --system <name> --json
   list                       List a system's scenarios.  --system <name>
-  docs                       Show where this version's modelling guide and reference are.
+  docs                       Show where this version's user guide, modelling guide and reference are.
 
 Options:
   --version                  Print the framework version.
@@ -196,7 +196,7 @@ function printDocs(): number {
   console.log(`Orchestration Studio ${version} documentation:`);
   console.log(`  Modelling guide: ${join(dir, "modelling-guide.md")}`);
   console.log(`  Reference:       ${join(dir, "reference.md")}`);
-  console.log(`  Migration (1→2): ${join(dir, "migration-v2.md")}`);
+  console.log(`  User guide:      ${join(dir, "user-guide.md")}`);
   return 0;
 }
 
