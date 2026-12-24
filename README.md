@@ -117,7 +117,7 @@ The [reference](https://github.com/alokjkumar/orchestration-studio/blob/v1.0.0/d
 ## Compatibility
 
 - **Node.js:** 22.12 or newer (the 22, 24 and 26 release lines).
-- **Verified:** macOS on Apple silicon with Node.js 22, using the end-to-end package test (install, init, validate, test, open).
+- **Verified:** macOS on Apple silicon with Node.js 22, 24 and 26, using the end-to-end package test (install, init, validate, test, open).
 - **Intended but not yet verified:** Linux and Windows. Continuous integration runs the end-to-end package test on Linux, macOS and Windows with Node.js 22, 24 and 26; this section lists a platform as verified once it has passed there.
 - **Browsers:** current desktop Chrome, Edge, Firefox and Safari, at 1280 px wide or more.
 
