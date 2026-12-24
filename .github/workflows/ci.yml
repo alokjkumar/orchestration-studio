@@ -8,8 +8,9 @@
 #
 # macOS capacity: free Apple-silicon runners are often short, and GitHub cancels a job that gets no
 # runner within about 15 minutes. So a pull request runs macOS with Node 24 only (Linux and Windows
-# keep all three versions), while every push to main and every manual run covers the full matrix,
-# which RELEASING.md requires before tagging. ci-rerun.yml re-runs jobs that never got a runner.
+# keep all three versions), and that one macOS job must pass before merging. On a push to main,
+# macOS runs in its own workflow (ci-macos.yml, all three Node versions), which never holds up this
+# one. A manual run here covers the full matrix. ci-rerun.yml re-runs jobs that never got a runner.
 #
 # Security: runs with a read-only token and no secrets, so pull requests from forks are tested
 # safely. It never uses pull_request_target.
@@ -55,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event.repository.private && github.event_name != 'workflow_dispatch') && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON((github.event.repository.private && github.event_name != 'workflow_dispatch') && '["ubuntu-latest"]' || (github.event_name == 'push' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]')) }}
         node: [22.x, 24.x, 26.x]
         exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","node":"22.x"},{"os":"macos-latest","node":"26.x"}]' || '[]') }}
     steps:

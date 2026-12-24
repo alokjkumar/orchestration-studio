@@ -1,9 +1,11 @@
 # Re-runs CI jobs that GitHub cancelled because no runner picked them up (free macOS runners are
 # often short, and a job that waits about 15 minutes for one is cancelled without running).
 #
-# It acts only when every job that did not pass, apart from the "CI passed" summary, was cancelled
-# without running a single step: a job that ran and failed is never re-run. At most two automatic
-# re-runs per CI run (attempts 2 and 3); after that, re-run by hand (RELEASING.md).
+# Watches both CI workflows: CI (ci.yml) and CI (macOS) (ci-macos.yml). It acts only when every job
+# that did not pass, apart from the summary jobs ("CI passed", "macOS passed"), was cancelled without
+# running a single step: a job that ran and failed is never re-run, and nor is a run cancelled by a
+# newer push. At most two automatic re-runs per run (attempts 2 and 3); after that, re-run by hand
+# (RELEASING.md).
 #
 # Security: it never checks out or runs code from the pull request; it reads job results through
 # the API and asks GitHub to re-run them, so it is safe for runs from forks. Its token can only
@@ -12,7 +14,7 @@ name: Re-run CI jobs that got no runner
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, "CI (macOS)"]
     types: [completed]
 
 permissions: {}
@@ -33,7 +35,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           not_passed=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '[.jobs[] | select(.name != "CI passed" and .conclusion != "success" and .conclusion != "skipped")]')
+            --jq '[.jobs[] | select(.name != "CI passed" and .name != "macOS passed" and .conclusion != "success" and .conclusion != "skipped")]')
           echo "Jobs that did not pass: $(echo "$not_passed" | jq -r '[.[] | "\(.name) (\(.conclusion), \((.steps // []) | length) steps)"] | join("; ")')"
           never_started=$(echo "$not_passed" | jq 'length > 0 and all(.conclusion == "cancelled" and ((.steps // []) | length) == 0)')
           if [ "$never_started" != "true" ]; then
