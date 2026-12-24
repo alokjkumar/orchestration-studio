@@ -95,13 +95,11 @@ describe("malformed system definitions", () => {
     ]);
   });
 
-  it("explains how to migrate a format-1 action node", () => {
+  it("rejects the removed action node type", () => {
     const def = minimalSystem();
     def.nodes[0].next = "act";
     def.nodes.push({ id: "act", type: "action", label: "Act", action: "subtract", args: [{ ref: "state.counter" }, { value: 1 }], assignTo: "counter", next: "check" });
-    expect(errorsFor(def)).toEqual([
-      'nodes[4] (act): the "action" node type was removed in format 2. Use a "stateUpdate" with a computed value: "set": { "counter": { "subtract": [{"ref":"state.counter"},{"value":1}] } }, or compute it where it is used. See "Migrating from format 1" in the reference.',
-    ]);
+    expect(errorsFor(def)).toEqual(['nodes[4].type: unsupported node type "action"; expected one of: trigger, service, decision, stateUpdate, wait, outcome']);
   });
 
   it("rejects unknown keys (typos) on nodes", () => {
@@ -453,7 +451,8 @@ describe("service contracts", () => {
     delete def.operations[0].default;
     def.operations[0].response = { value: 1 };
     expect(errorsFor(def)).toEqual([
-      'operations[0].response: this is a format-1 example response. Rename it to "default" and declare the response contract in "response" ({ "fields": { ... } } and/or { "status": { ... } }). See "Migrating from format 1" in the reference.',
+      'operations[0].response: must be a response contract: { "fields": { ... } } and/or { "status": { "<value>": { "fields": { ... } } } }',
+      "operations[0].default: Invalid input: expected record, received undefined",
     ]);
     const noDefault = minimalSystem();
     delete noDefault.operations[0].default;
