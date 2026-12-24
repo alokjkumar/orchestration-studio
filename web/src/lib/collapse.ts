@@ -204,6 +204,8 @@ export function presentOverlay(overlay: ExecutionOverlay, graph: PresentedGraph)
     waitingNodeId: overlay.waitingNodeId ? map(overlay.waitingNodeId) : null,
     resumptions,
     executedEdges,
+    // Attempts stay with nodes that are still drawn; a collapsed subprocess shows its steps.
+    attemptsByNode: new Map([...overlay.attemptsByNode].filter(([id]) => map(id) === id)),
     outcomeNodeId: overlay.outcomeNodeId ? map(overlay.outcomeNodeId) : null,
     errorNodeId: overlay.errorNodeId ? map(overlay.errorNodeId) : null,
     pathNodes: new Set([...overlay.pathNodes].map(map)),

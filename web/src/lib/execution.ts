@@ -23,8 +23,13 @@ export interface ExecutionOverlay {
   waitingNodeId: string | null;
   /** Wait node id → its resumptions, in order. */
   resumptions: Map<string, Resumption[]>;
-  /** Edge ids of every transition the engine selected, in order. */
+  /**
+   * Edge ids of every transition the engine selected, in order. A retry is not an edge
+   * (the graph shows it as a badge on the node): its attempts are in `attemptsByNode`.
+   */
   executedEdges: Set<string>;
+  /** Service node id → its attempts, in order, for nodes with a retry policy. */
+  attemptsByNode: Map<string, Array<{ step: number; attempt: number; maxAttempts: number; status: string | null; exhausted: boolean }>>;
   /** Terminal outcome node, for completed runs. */
   outcomeNodeId: string | null;
   /** Node at which an engine error occurred, if any. */
@@ -37,12 +42,19 @@ export function mapExecution(result: SimulationResult): ExecutionOverlay {
   const stepsByNode = new Map<string, number[]>();
   const executedEdges = new Set<string>();
   const resumptions = new Map<string, Resumption[]>();
+  const attemptsByNode: ExecutionOverlay["attemptsByNode"] = new Map();
   for (const entry of result.trace) {
     if (isNodeVisit(entry)) stepsByNode.set(entry.nodeId, [...(stepsByNode.get(entry.nodeId) ?? []), entry.step]);
     if (entry.nodeType === "resume") {
       resumptions.set(entry.nodeId, [...(resumptions.get(entry.nodeId) ?? []), { suspendedAt: entry.suspendedAtStep, resumedAt: entry.step, eventLabel: entry.event.label }]);
     }
-    if (entry.transition) executedEdges.add(edgeId(entry.nodeId, entry.transition.via, entry.transition.to, entry.transition.index));
+    if (entry.transition && entry.transition.via !== "retry") {
+      executedEdges.add(edgeId(entry.nodeId, entry.transition.via, entry.transition.to, entry.transition.index));
+    }
+    if (entry.nodeType === "service" && entry.retry) {
+      const status = typeof entry.response.status === "string" ? entry.response.status : null;
+      attemptsByNode.set(entry.nodeId, [...(attemptsByNode.get(entry.nodeId) ?? []), { step: entry.step, ...entry.retry, status }]);
+    }
   }
   const errorNodeId = result.status === "error" ? (result.error.nodeId ?? null) : null;
   const pathNodes = new Set(stepsByNode.keys());
@@ -52,6 +64,7 @@ export function mapExecution(result: SimulationResult): ExecutionOverlay {
     waitingNodeId: result.status === "suspended" ? result.waiting.nodeId : null,
     resumptions,
     executedEdges,
+    attemptsByNode,
     outcomeNodeId: result.status === "completed" ? result.outcome.nodeId : null,
     errorNodeId,
     pathNodes,
@@ -63,6 +76,7 @@ export const EMPTY_OVERLAY: ExecutionOverlay = {
   waitingNodeId: null,
   resumptions: new Map(),
   executedEdges: new Set(),
+  attemptsByNode: new Map(),
   outcomeNodeId: null,
   errorNodeId: null,
   pathNodes: new Set(),

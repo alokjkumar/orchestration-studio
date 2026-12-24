@@ -286,7 +286,7 @@ function advance(run: Run, start: Node): SimulationResult {
         );
       }
       run.step += 1;
-      const entry = executeNode(node, run.ctx, run.step);
+      const entry = executeNode(node, run.ctx, run.step, retryAttempt(run.trace.at(-1), node));
       run.trace.push(entry);
       for (const change of entry.stateChanges) run.stateChanges.push({ step: run.step, nodeId: node.id, ...change });
 
@@ -314,6 +314,21 @@ function advance(run: Run, start: Node): SimulationResult {
     if (!(err instanceof RunError)) throw err;
     return errorResult(run, { code: err.code, message: err.message, nodeId: node.id });
   }
+}
+
+/**
+ * The attempt number for the next call of a service node with a retry policy. Attempts
+ * belong to one visit of the node: only the node's own retry transition continues the
+ * count. Entering it any other way (from another node, a business loop back, or after a
+ * resumption) starts again at 1. The operation's invocation counter is separate and
+ * never restarts.
+ */
+function retryAttempt(previous: TraceEntry | undefined, node: Node): number {
+  if (node.type !== "service" || !node.retry) return 1;
+  if (previous?.nodeType === "service" && previous.nodeId === node.id && previous.transition?.via === "retry" && previous.retry) {
+    return previous.retry.attempt + 1;
+  }
+  return 1;
 }
 
 /**
@@ -480,6 +495,7 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
     }
     if (next.nodeType === "resume" && entry.nodeType !== "wait") add(`trace[${i + 1}]`, "a resumption must follow a suspension");
   });
+  trace.forEach((entry, i) => checkRetryEntry(nodes, entry, trace[i - 1], `trace[${i}]`, add));
   const last = trace.at(-1)!;
   if (last.nodeType !== "wait" || last.nodeId !== cp.waitingAt) add(`trace[${trace.length - 1}]`, `the trace must end with the suspension at "${cp.waitingAt}"`);
 
@@ -535,7 +551,43 @@ function checkCheckpointConsistency(system: SystemDefinition, cp: Checkpoint): V
   return issues;
 }
 
-function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
+/**
+ * A service entry's retry fields and transition must be exactly what the engine would
+ * have recorded: attempts count up within one visit, a retry only follows a retryable
+ * status with attempts left, and "exhausted" marks the last retryable attempt.
+ */
+function checkRetryEntry(
+  nodes: Map<string, Node>,
+  entry: TraceEntry,
+  previous: TraceEntry | undefined,
+  at: string,
+  add: (path: string, message: string) => void,
+): void {
+  const node = nodes.get(entry.nodeId);
+  if (entry.nodeType !== "service" || node?.type !== "service") {
+    if (entry.transition?.via === "retry") add(`${at}.transition`, "only a service node with a retry policy can retry");
+    return;
+  }
+  if (!node.retry) {
+    if (entry.retry) add(`${at}.retry`, `"${node.id}" has no retry policy`);
+    if (entry.transition?.via === "retry") add(`${at}.transition`, `"${node.id}" has no retry policy`);
+    return;
+  }
+  if (!entry.retry) return add(`${at}.retry`, `"${node.id}" has a retry policy, so every call records its attempt`);
+  const expected = retryAttempt(previous, node);
+  const { attempt, maxAttempts, exhausted } = entry.retry;
+  if (attempt !== expected) add(`${at}.retry.attempt`, `expected attempt ${expected} of this visit, got ${attempt}`);
+  if (maxAttempts !== node.retry.maxAttempts) add(`${at}.retry.maxAttempts`, `"${node.id}" allows ${node.retry.maxAttempts} attempts, not ${maxAttempts}`);
+  const retryable = node.retry.on.includes(entry.response.status as string);
+  const again = retryable && attempt < node.retry.maxAttempts;
+  if (exhausted !== (retryable && !again)) add(`${at}.retry.exhausted`, `should be ${retryable && !again}`);
+  const via = entry.transition?.via;
+  if (via !== (again ? "retry" : "next") || entry.transition?.to !== (again ? node.id : node.next)) {
+    add(`${at}.transition`, again ? `status "${String(entry.response.status)}" with attempts left must retry "${node.id}"` : `must continue to "${node.next}"`);
+  }
+}
+
+function executeNode(node: Node, ctx: Context, step: number, attempt: number): TraceEntry {
   const common = {
     step,
     nodeId: node.id,
@@ -547,8 +599,20 @@ function executeNode(node: Node, ctx: Context, step: number): TraceEntry {
     case "trigger":
       return { ...common, nodeType: "trigger", stateChanges: [], transition: { via: "next", to: node.next } };
 
-    case "service":
-      return { ...common, ...executeService(node, ctx), stateChanges: [], transition: { via: "next", to: node.next } };
+    case "service": {
+      const call = executeService(node, ctx);
+      if (!node.retry) return { ...common, ...call, stateChanges: [], transition: { via: "next", to: node.next } };
+      // The contract guarantees a declared status (validation requires statuses for a retry).
+      const retryable = node.retry.on.includes(call.response.status as string);
+      const again = retryable && attempt < node.retry.maxAttempts;
+      return {
+        ...common,
+        ...call,
+        retry: { attempt, maxAttempts: node.retry.maxAttempts, exhausted: retryable && !again },
+        stateChanges: [],
+        transition: again ? { via: "retry", to: node.id } : { via: "next", to: node.next },
+      };
+    }
 
     case "decision":
       return { ...common, ...executeDecision(node, ctx), stateChanges: [] };

@@ -71,9 +71,20 @@ export interface ValidationIssue {
   message: string;
 }
 
+/** One attempt of a service node with a retry policy (see the service trace entry). */
+export interface RetryAttempt {
+  attempt: number;
+  maxAttempts: number;
+  exhausted: boolean;
+}
+
 export interface ValidationWarning {
-  /** UNREACHABLE_NODE: no path from the trigger. UNREACHABLE_BRANCH: a decision branch that can never be taken. */
-  code: "UNREACHABLE_NODE" | "UNREACHABLE_BRANCH";
+  /**
+   * UNREACHABLE_NODE: no path from the trigger. UNREACHABLE_BRANCH: a decision branch that
+   * can never be taken. RETRIES_EVERY_STATUS: a retry policy that retries every declared
+   * status, so `next` is only reached after the last attempt.
+   */
+  code: "UNREACHABLE_NODE" | "UNREACHABLE_BRANCH" | "RETRIES_EVERY_STATUS";
   nodeId: string;
   message: string;
 }
@@ -179,6 +190,13 @@ export type TraceEntry =
       sequenceLength?: number;
       /** The resolved request payload; only when the node declares a request. */
       request?: Record<string, Operand>;
+      /**
+       * Only on a node with a retry policy. `attempt` counts calls within this visit of the
+       * node (1-based; it restarts whenever the node is entered other than by its own retry).
+       * `exhausted`: this was the last allowed attempt and its status was still retryable;
+       * the run continues to `next` with this response.
+       */
+      retry?: RetryAttempt;
     })
   /** A binary decision: the evaluated condition and its result (true: onTrue). */
   | (TraceEntryBase & { nodeType: "decision"; form: "binary"; condition: EvaluatedCondition; result: boolean })

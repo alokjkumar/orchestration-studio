@@ -457,6 +457,11 @@ function TechnicalDetail({ node }: { node: Exclude<PresentedNode, { nodeType: "s
           → <ComponentName component={node.target} /> · {node.operation.label}
         </div>
       )}
+      {node.retry && (
+        <div className="wf-node__detail wf-node__retry" title="Retry policy: the call is repeated immediately while the status is one of these, up to the limit for each visit of this step">
+          {node.retry.text}
+        </div>
+      )}
       {node.awaits && <div className="wf-node__detail">waits for <strong>{node.awaits.label}</strong></div>}
       {node.condition && <div className="wf-node__detail wf-node__mono">{node.condition}</div>}
       {node.computation && <div className="wf-node__detail wf-node__mono">{node.computation}</div>}

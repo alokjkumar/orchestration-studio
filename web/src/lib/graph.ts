@@ -34,6 +34,11 @@ export interface GraphNode {
   /** Service nodes: the component called and the operation invoked. */
   target?: ComponentInfo;
   operation?: { id: string; label: string };
+  /**
+   * Service nodes with a retry policy, shown as a badge instead of a self-edge, e.g.
+   * "↻ up to 3 attempts on timeout, unavailable". Status labels come from the contract.
+   */
+  retry?: { maxAttempts: number; on: string[]; text: string };
   /** Decision nodes: the condition in readable form (binary), or "match <ref>" (match). */
   condition?: string;
   /** Action nodes: e.g. "availableBalance = subtract(state.availableBalance, input.amount)". */
@@ -103,7 +108,10 @@ export function buildGraph(system: SystemDefinition, warnings: ValidationWarning
     switch (node.type) {
       case "service": {
         const op = operations.get(node.operation);
-        return { ...base, target: byId.get(node.target), operation: { id: node.operation, label: op?.label ?? node.operation } };
+        const retry = node.retry
+          ? { maxAttempts: node.retry.maxAttempts, on: node.retry.on, text: `↻ up to ${node.retry.maxAttempts} attempts on ${node.retry.on.join(", ")}` }
+          : undefined;
+        return { ...base, target: byId.get(node.target), operation: { id: node.operation, label: op?.label ?? node.operation }, ...(retry ? { retry } : {}) };
       }
       case "decision":
         switch (decisionForm(node)) {

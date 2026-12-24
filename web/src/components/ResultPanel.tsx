@@ -232,6 +232,12 @@ export function TraceDetail({
             </span>
           )}{" "}
           → <code>{JSON.stringify(entry.response)}</code> <span className="muted">({describeResponseSource(entry)})</span>
+          {entry.retry && (
+            <span className={`badge badge--attempt${entry.retry.exhausted ? " badge--exhausted" : ""}`} title="Attempt within this visit of the step (its retry policy)">
+              attempt {entry.retry.attempt}/{entry.retry.maxAttempts}
+              {entry.retry.exhausted ? " · retries exhausted" : ""}
+            </span>
+          )}
         </span>
       )}
       {entry.nodeType === "service" && entry.request && inlineRequest && (

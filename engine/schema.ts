@@ -211,6 +211,9 @@ const nodeBase = {
 
 const TriggerNodeSchema = z.strictObject({ ...nodeBase, type: z.literal("trigger"), next: Identifier });
 
+/** Upper bound on retry attempts per visit of a service node. Every attempt also costs a step. */
+export const MAX_RETRY_ATTEMPTS = 10;
+
 const ServiceNodeSchema = z.strictObject({
   ...nodeBase,
   type: z.literal("service"),
@@ -220,6 +223,18 @@ const ServiceNodeSchema = z.strictObject({
   request: z
     .record(Identifier, ValueSourceSchema)
     .refine((request) => Object.keys(request).length > 0, "must declare at least one field")
+    .optional(),
+  /**
+   * Optional retry policy: call again, immediately, while the response status is one of
+   * `on`, up to `maxAttempts` calls per visit of this node. Then continue to `next` with
+   * the last response. Models repeated calls against mocks only: it says nothing about
+   * whether the real operation is safe to repeat.
+   */
+  retry: z
+    .strictObject({
+      on: z.array(z.string().min(1)).min(1, "must list at least one status to retry on"),
+      maxAttempts: z.number().int().min(2, "must be at least 2 (one call plus one retry)").max(MAX_RETRY_ATTEMPTS, `must be at most ${MAX_RETRY_ATTEMPTS}`),
+    })
     .optional(),
   next: Identifier,
 });
@@ -528,7 +543,7 @@ export function validateSystem(raw: unknown): SystemValidationResult {
   const errors = checkSystemSemantics(system);
   if (errors.length > 0) return { ok: false, errors, warnings: [] };
 
-  return { ok: true, system, warnings: [...findUnreachableNodes(system), ...findUnreachableBranches(system)] };
+  return { ok: true, system, warnings: [...findUnreachableNodes(system), ...findUnreachableBranches(system), ...findRetriesOnEveryStatus(system)] };
 }
 
 export type ScenarioValidationResult =
@@ -955,6 +970,20 @@ function checkSystemSemantics(system: SystemDefinition): ValidationIssue[] {
           add(`${at}.operation`, `operation "${op.id}" belongs to component "${op.component}", not "${node.target}"`);
         }
         if (op) checkRequestContract(system, op, node, at, add);
+        if (op && node.retry) {
+          const statuses = responseStatuses(op) ?? [];
+          if (statuses.length === 0) {
+            add(`${at}.retry`, `operation "${op.id}" declares no response statuses, so there is nothing to retry on; declare statuses in its response contract`);
+          }
+          const seen = new Set<string>();
+          node.retry.on.forEach((status, i) => {
+            if (statuses.length > 0 && !statuses.includes(status)) {
+              add(`${at}.retry.on[${i}]`, `"${status}" is not a declared status of "${op.id}"; expected one of: ${statuses.join(", ")}`);
+            }
+            if (seen.has(status)) add(`${at}.retry.on[${i}]`, `"${status}" is listed twice`);
+            seen.add(status);
+          });
+        }
         break;
       }
       case "action": {
@@ -1157,6 +1186,23 @@ function checkMatch(system: SystemDefinition, node: NodeOfType<"decision">, at: 
   }
 }
 
+/** A retry policy covering every status: the call is repeated whatever the service answers. */
+function findRetriesOnEveryStatus(system: SystemDefinition): ValidationWarning[] {
+  return system.nodes.flatMap((node): ValidationWarning[] => {
+    if (node.type !== "service" || !node.retry) return [];
+    const op = system.operations.find((o) => o.id === node.operation)!;
+    const statuses = responseStatuses(op) ?? [];
+    if (statuses.length === 0 || !statuses.every((s) => node.retry!.on.includes(s))) return [];
+    return [
+      {
+        code: "RETRIES_EVERY_STATUS",
+        nodeId: node.id,
+        message: `"${node.id}" retries on every status of "${op.id}", so it only continues after ${node.retry.maxAttempts} attempts whatever the service answers`,
+      },
+    ];
+  });
+}
+
 /** Branches that can never be taken: an "otherwise" after cases that cover every possible value. */
 function findUnreachableBranches(system: SystemDefinition): ValidationWarning[] {
   return system.nodes.flatMap((node): ValidationWarning[] => {
@@ -1219,6 +1265,8 @@ const TraceEntryShapeSchema = z.looseObject({
     z.strictObject({ via: z.enum(["next", "onTrue", "onFalse", "case", "rule", "otherwise", "retry"]), to: Identifier, index: z.number().int().nonnegative().optional() }),
   ]),
   operation: z.looseObject({ id: Identifier }).optional(),
+  response: JsonObjectSchema.optional(),
+  retry: z.strictObject({ attempt: z.number().int().positive(), maxAttempts: z.number().int().positive(), exhausted: z.boolean() }).optional(),
   event: z.looseObject({ id: Identifier }).optional(),
   payload: JsonObjectSchema.optional(),
 });

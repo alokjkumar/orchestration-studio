@@ -146,3 +146,26 @@ describe("multi-way decisions", () => {
     expect(timeout.executedEdges.has("route:case-1:failed")).toBe(false);
   });
 });
+
+describe("retried service nodes", () => {
+  const raw = multiWaySystem();
+  raw.nodes[1].retry = { on: ["unavailable", "timeout"], maxAttempts: 3 };
+  const graph = buildGraph(validated(raw));
+
+  it("shows the policy as a badge on the node, with no self-edge", () => {
+    expect(graph.nodes.find((n) => n.id === "call")?.retry).toEqual({ maxAttempts: 3, on: ["unavailable", "timeout"], text: "↻ up to 3 attempts on unavailable, timeout" });
+    expect(graph.edges.some((e) => e.source === e.target)).toBe(false);
+  });
+
+  it("maps attempts onto the node, never onto an edge", () => {
+    const overlay = mapExecution(simulate(raw, { mocks: { lookup: [{ status: "timeout" }, { status: "unavailable" }, { status: "found", score: 1 }] } }));
+    const ids = new Set(graph.edges.map((e) => e.id));
+    for (const id of overlay.executedEdges) expect(ids.has(id), id).toBe(true);
+    expect(overlay.stepsByNode.get("call")).toEqual([2, 3, 4]);
+    expect(overlay.attemptsByNode.get("call")).toEqual([
+      { step: 2, attempt: 1, maxAttempts: 3, exhausted: false, status: "timeout" },
+      { step: 3, attempt: 2, maxAttempts: 3, exhausted: false, status: "unavailable" },
+      { step: 4, attempt: 3, maxAttempts: 3, exhausted: false, status: "found" },
+    ]);
+  });
+});

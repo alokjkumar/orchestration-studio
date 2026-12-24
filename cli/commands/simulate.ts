@@ -150,6 +150,7 @@ function printEntry(entry: TraceEntry): void {
         detail(`  request: ${Object.entries(entry.request).map(([field, value]) => `${field}: ${operand(value)}`).join(", ")}`);
       }
       detail(`  → ${JSON.stringify(entry.response)} (${responseSourceText(entry)})`);
+      if (entry.retry) detail(`  attempt ${entry.retry.attempt}/${entry.retry.maxAttempts}${entry.retry.exhausted ? " · retries exhausted" : ""}`);
       break;
     case "decision":
       if (entry.form === "binary") {
