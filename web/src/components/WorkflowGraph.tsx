@@ -7,6 +7,7 @@ import {
   Handle,
   MarkerType,
   MiniMap,
+  Panel,
   Position,
   ReactFlow,
   useReactFlow,
@@ -104,10 +105,13 @@ interface Props {
   /** Changes whenever the graph should be re-fitted (system, mode, expand/collapse all). */
   fitKey: string;
   stale: boolean;
+  /** Whether the minimap (Workspace only) is open; it can be minimised to a button. */
+  minimap: boolean;
+  onToggleMinimap: () => void;
 }
 
 export function WorkflowGraph(props: Props) {
-  const { graph, baseGraph, overlay, direction, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale } = props;
+  const { graph, baseGraph, overlay, direction, layout, pathOnly, presenter, details, selectedNodeId, onSelectNode, onToggleSubprocess, fitKey, stale, minimap, onToggleMinimap } = props;
   const { setViewport, getViewport } = useReactFlow();
   const container = useRef<HTMLDivElement>(null);
   const density: Density = presenter && !details ? "compact" : "full";
@@ -309,13 +313,27 @@ export function WorkflowGraph(props: Props) {
       >
         <Background gap={24} size={1} color="var(--grid)" />
         <Controls showInteractive={false} position="bottom-right" />
-        {!presenter && (
+        {!presenter && minimap && (
           <MiniMap
             pannable
             zoomable
             position="top-right"
             nodeColor={(n) => (n.type === "workflow" ? minimapColor((n.data as WorkflowNodeData).status) : "transparent")}
           />
+        )}
+        {/* After the minimap, so it sits on top of the map's corner. */}
+        {!presenter && (
+          <Panel position="top-right" className="minimap-toggle-panel">
+            <button
+              className={`minimap-toggle ${minimap ? "" : "minimap-toggle--closed"}`}
+              onClick={onToggleMinimap}
+              aria-expanded={minimap}
+              aria-label={minimap ? "Minimise map" : "Show map"}
+              title={minimap ? "Minimise map" : "Show map"}
+            >
+              {minimap ? "−" : "Map"}
+            </button>
+          </Panel>
         )}
       </ReactFlow>
     </div>

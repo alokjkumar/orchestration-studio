@@ -131,6 +131,7 @@ The **Workspace / Presenter** switch changes only how the system is shown. Both 
 
 - **Workspace** is the detailed view: simulation controls and the Trace, Node and State tabs.
   - Drag a side panel's inner edge to resize it (or focus the edge and use the arrow keys). Double-click the edge to return to the default width. Each panel can also be hidden with the ⟨ ⟩ buttons at either end of the diagram toolbar.
+  - The map in the diagram's top-right corner shows the whole workflow; drag or scroll in it to move around. **−** minimises it to a **Map** button, which reopens it.
 - **Presenter** is for screen sharing with stakeholders: a full-width canvas, large business labels, subprocesses collapsed, and a concise outcome banner.
   - **Group outcomes by result** draws all outcomes with the same result (for example every "rejected") as one, lists the reasons, and highlights the one reached.
   - **Show details** reveals step numbers, conditions and service calls.

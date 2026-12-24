@@ -800,6 +800,34 @@ textarea {
   --xy-edge-label-background-color: var(--surface);
   --xy-edge-label-color: var(--text-2);
 }
+/* Minimap toggle: on the map's top-right corner, or alone when the map is minimised. */
+.react-flow__panel.minimap-toggle-panel {
+  z-index: 6;
+}
+.minimap-toggle {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin: 4px 4px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.minimap-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.minimap-toggle--closed {
+  margin: 0;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
 .graph--stale .react-flow__viewport {
   opacity: 0.4;
   filter: grayscale(0.7);

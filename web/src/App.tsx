@@ -82,6 +82,7 @@ export function App() {
   const [advanced, setAdvanced] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [minimapOpen, setMinimapOpen] = useState(true);
   /** Workspace side-panel widths; null is the stylesheet's default. Display only. */
   const [panelWidths, setPanelWidths] = useState<PanelWidths>(DEFAULT_PANEL_WIDTHS);
   const setPanelWidth = (side: PanelSide) => (width: number | null) => setPanelWidths((w) => (w[side] === width ? w : { ...w, [side]: width }));
@@ -415,6 +416,8 @@ export function App() {
       onToggleSubprocess={toggleSubprocess}
       fitKey={`${session?.dir}:${view.mode}:${bulkToggles}`}
       stale={!current || !live}
+      minimap={minimapOpen}
+      onToggleMinimap={() => setMinimapOpen((open) => !open)}
     />
   );
 
