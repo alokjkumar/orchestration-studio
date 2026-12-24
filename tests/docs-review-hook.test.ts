@@ -111,7 +111,7 @@ describe("documentation review hook", () => {
     change(dir, "a.txt", "1");
     git(dir, "switch", "--quiet", "main");
     expect(bash(dir, "git merge --no-ff feature/x -m 'Merge feature/x'").decision).toBe("deny");
-    expect(bash(tmpdir(), `cd ${dir} && git merge feature/x`).decision).toBe("deny");
+    expect(bash(tmpdir(), `cd '${dir}' && git merge feature/x`).decision).toBe("deny");
     expect(bash(dir, "git merge --abort").decision).toBe("allow");
     git(dir, "switch", "--quiet", "feature/x");
     reviewCommit(dir);

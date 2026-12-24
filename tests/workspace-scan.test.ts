@@ -45,6 +45,18 @@ describe("scanSystems", () => {
     expect(await scanSystems(join(tempDir(), "missing"))).toEqual({ files: {}, unreadable: {} });
   });
 
+  it("reads the systems when systems/ is reached through another spelling of its path", async () => {
+    // The containment check must compare real paths on both sides. On Windows, a path given
+    // with a short name (RUNNER~1) and its long form differ; an alias of the workspace
+    // (a junction on Windows) reproduces that on every platform.
+    const root = makeWorkspace(["alpha"]);
+    const alias = join(tempDir(), "alias");
+    symlinkSync(root, alias, isWindows ? "junction" : "dir");
+    const scan = await scanSystems(systemPath(alias));
+    expect(Object.keys(scan.files).sort()).toEqual(["alpha/scenarios.json", "alpha/system.json"]);
+    expect(scan.unreadable).toEqual({});
+  });
+
   it.skipIf(isWindows)("does not follow a symlinked system directory, and reports it", async () => {
     const root = makeWorkspace(["alpha"]);
     const outside = makeWorkspace(["secret"]);
