@@ -23,6 +23,14 @@
           "check-customer-not-found",
           "create-account",
           "mark-onboarded"
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        },
+        "callOrder": [
+          "findCustomer",
+          "createAccount"
         ]
       }
     },
@@ -56,7 +64,11 @@
         ],
         "notVisited": [
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -83,7 +95,11 @@
         "notVisited": [
           "find-customer",
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -110,7 +126,11 @@
         "notVisited": [
           "find-customer",
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -137,7 +157,11 @@
         "notVisited": [
           "find-customer",
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -161,7 +185,11 @@
         "notVisited": [
           "check-email-present",
           "find-customer"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 0,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -209,7 +237,11 @@
         ],
         "notVisited": [
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -237,7 +269,11 @@
         },
         "notVisited": [
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -267,7 +303,11 @@
         ],
         "notVisited": [
           "create-account"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -300,7 +340,11 @@
         "notVisited": [
           "create-account",
           "mark-sign-in-required"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 0
+        }
       }
     },
     {
@@ -333,7 +377,11 @@
         ],
         "notVisited": [
           "mark-onboarded"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        }
       }
     },
     {
@@ -365,7 +413,11 @@
         ],
         "notVisited": [
           "mark-onboarded"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        }
       }
     },
     {
@@ -397,7 +449,11 @@
         ],
         "notVisited": [
           "mark-onboarded"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        }
       }
     },
     {
@@ -430,7 +486,11 @@
         ],
         "notVisited": [
           "mark-onboarded"
-        ]
+        ],
+        "calls": {
+          "findCustomer": 1,
+          "createAccount": 1
+        }
       }
     }
   ]
