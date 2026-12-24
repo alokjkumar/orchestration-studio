@@ -31,10 +31,10 @@ You need Node.js 22.12 or newer, and npm.
 npx orchestration-studio@latest init my-systems --template transaction-processing
 cd my-systems
 npm install
-npx orchestration-studio open
+npm run open
 ```
 
-`init` creates a **workspace**, a directory of your own that pins the exact framework version it was created with, with one example system: transaction processing (account checks, balance, fraud scoring, compliance and a ledger). `open` starts the interface at http://127.0.0.1:5173.
+`init` creates a **workspace**, a directory of your own that pins the exact framework version it was created with, with one example system: transaction processing (account checks, balance, fraud scoring, compliance and a ledger). `npm run open` starts the interface on your computer and opens it in your browser. If no browser opens, open the address it prints (`127.0.0.1:5173` by default) yourself.
 
 1. In the **Scenario** picker, choose **high-fraud-risk**. The diagram highlights the path the transaction took, and the result is **pending_review** (`high_fraud_risk`).
 2. In the mocked responses, open **Score fraud risk** and change `riskScore` from 95 to 20. The simulation reruns immediately: the transaction now continues through compliance screening and is **accepted**.

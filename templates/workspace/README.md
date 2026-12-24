@@ -15,7 +15,7 @@ Open this directory in your AI coding assistant and describe the change you want
 
 | Command | What it does |
 |---|---|
-| `npx orchestration-studio open` | Serve the interface on 127.0.0.1 and open it. It updates live as files change. |
+| `npx orchestration-studio open` | Serve the interface on this computer and open it (what `npm run open` runs). It updates live as files change. |
 | `npx orchestration-studio validate` | Check every system, scenario file and presentation file. |
 | `npx orchestration-studio test` | Run every scenario's expectations, then any custom `*.test.ts` files (`--scenarios-only` skips those). |
 | `npx orchestration-studio simulate <scenario> --system <name>` | Run one scenario and print its trace. |

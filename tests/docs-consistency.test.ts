@@ -75,3 +75,20 @@ describe("the supported Node.js range is stated consistently", () => {
     for (const major of majors) expect(readme).toContain(major);
   });
 });
+
+describe("user-facing docs don't link to the local interface", () => {
+  // The local server refuses requests from other websites, so a clickable link to it on a
+  // rendered page (GitHub, npmjs.com) would show "Forbidden". Users open it with `npm run open`;
+  // an address may appear as inline code or in a code block, which renderers don't link.
+  const prose = (text: string) => text.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
+  it.each(["README.md", "docs/user-guide.md", "docs/modelling-guide.md", "docs/reference.md", "templates/workspace/README.md", "templates/workspace/AGENTS.md"])(
+    "%s has no clickable 127.0.0.1 or localhost address",
+    (file) => {
+      expect(prose(read(file)).match(/\b(?:https?:\/\/)?(?:127\.0\.0\.1|localhost):\d+\S*/g) ?? []).toEqual([]);
+    },
+  );
+
+  it("the README quickstart opens the interface with npm run open", () => {
+    expect(/## Quickstart[\s\S]*?```sh[\s\S]*?npm run open[\s\S]*?```/.test(readme)).toBe(true);
+  });
+});

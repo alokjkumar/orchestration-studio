@@ -39,7 +39,7 @@ Versions follow [Semantic Versioning](https://semver.org/). For the definition f
 6. **Verify the registry install** in a clean directory, away from this repository:
    ```sh
    npx orchestration-studio@<version> init check-<version> --template transaction-processing
-   cd check-<version> && npm install && npx orchestration-studio validate && npx orchestration-studio test && npx orchestration-studio open
+   cd check-<version> && npm install && npx orchestration-studio validate && npx orchestration-studio test && npm run open
    ```
 7. **Create the GitHub Release** from the tag, with the changelog entry as the notes and no attached files:
    ```sh

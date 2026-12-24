@@ -132,7 +132,7 @@ npm pack                                    # orchestration-studio-<version>.tgz
 PKG="$PWD/orchestration-studio-<version>.tgz"
 cd /somewhere/else
 npx --yes --package "$PKG" orchestration-studio init my-systems --package-spec "file:$PKG"
-cd my-systems && npm install && npx orchestration-studio open
+cd my-systems && npm install && npm run open
 ```
 
 ## Releases
