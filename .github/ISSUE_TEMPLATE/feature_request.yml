@@ -1,0 +1,22 @@
+name: Suggestion
+description: Suggest an improvement or a capability.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Orchestration Studio deliberately keeps a small, fixed modelling vocabulary (see the README's "Limitations" and docs/reference.md). Describing the business problem helps more than proposing a construct.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to model or do?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you work around it today?
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?

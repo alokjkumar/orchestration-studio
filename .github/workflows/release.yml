@@ -1,0 +1,70 @@
+# Publishes a release to npm. Separate from CI, and never automatic:
+#
+# - Started only by hand (Actions > Release > Run workflow), with the tag to publish. Only people
+#   with write access can start it; pull requests and forks cannot.
+# - The publish job uses the "npm-publish" environment, which requires the maintainer's approval
+#   before it runs (configured in the repository settings; see RELEASING.md).
+# - npm trusted publishing (OIDC): there is no npm token in the repository. id-token: write lets
+#   this job prove its identity to npm, which accepts it only for this repository, this workflow
+#   and this environment. Provenance is attached to the published package.
+#
+# The first release (1.0.0) is published manually (RELEASING.md), because the trusted publisher is
+# configured on an existing npm package.
+#
+# Cost: standard GitHub-hosted runners only; no artefacts.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.0.1). It must be an annotated tag on main."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Check and publish ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Validate the tag name
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release tag: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch main, to check that the tag is on it
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+      - name: Require npm 11.5.1 or newer (trusted publishing)
+        run: node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' is too old for trusted publishing'); process.exit(1) }" "$(npm --version)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Publication checks (tag, main, version, changelog, registry; pack, audit, acceptance)
+        env:
+          TAG: ${{ inputs.tag }}
+        run: npm run release:check -- --stage publish --tag "$TAG" --out "$RUNNER_TEMP/release"
+      - name: Publish dry run
+        run: npm publish "$(cat "$RUNNER_TEMP/release/TARBALL")" --dry-run --access public
+      - name: Publish to npm
+        run: npm publish "$(cat "$RUNNER_TEMP/release/TARBALL")" --provenance --access public

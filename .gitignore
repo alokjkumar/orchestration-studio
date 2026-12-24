@@ -13,3 +13,6 @@ dist/
 
 # Implementation plans and design history are kept outside the repository.
 .claude/plans/
+
+# Release tarballs packed by scripts/release-check.ts
+release-out/

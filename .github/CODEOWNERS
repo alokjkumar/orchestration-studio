@@ -1,0 +1,3 @@
+# Pull requests request a review from the maintainer automatically.
+# No approval is required to merge (see CONTRIBUTING.md): CI is the mandatory gate.
+* @alokjkumar
