@@ -37,11 +37,13 @@ Known gaps and follow-up work, not yet scheduled. Each item says what is wrong, 
 
 **Done when:** the declarations resolve under both, e.g. with `.js` extensions in engine imports or a bundled `.d.ts`.
 
-### Before publishing to npm
+### Test a registry install before publishing
 
-The remaining steps are in `RELEASING.md` ("The first release"): tag `v1.0.0` on the merge commit of this release; publish manually (rechecking the package name); then set up trusted publishing. (Done: the filtered public history, the repository and its settings, the full CI matrix, and removing `"private": true`.)
+**Found in:** the 1.0.0 release.
 
-**Also open:** a test against a registry install before the first publication (for example a local Verdaccio registry). Until then, the check after publishing in `RELEASING.md` covers it.
+**Problem.** The release checks install the packed tarball as a file, not from a registry, so a problem that only shows when npm serves the package (metadata, the `bin` shim, how `npx` resolves it) is found only by the check after publishing in `RELEASING.md`, when the version is already public. 1.0.0 passed that check.
+
+**Done when:** `release:check --stage publish` also publishes the tarball to a local, temporary registry (for example Verdaccio) and runs the workspace acceptance test against it.
 
 ### A short demonstration in the README
 
