@@ -229,12 +229,13 @@ export function WorkflowGraph(props: Props) {
   const edges = useMemo<RoutedFlowEdge[]>(() => {
     const out: RoutedFlowEdge[] = laidOut.edges.map(({ edge, points, anchors, labelPosition }) => {
       const executed = active && lifted!.executedEdges.has(edge.id);
-      // Presenter says yes/no for a binary branch; into a merged outcome, the reason follows.
+      // Presenter says yes/no for a binary branch. Into a merged outcome, the label is kept
+      // short (the terminal lists the reasons); the reason is on hover.
       const yesNo = edge.labelKind === "branch" && presenter && (edge.via === "onTrue" || edge.via === "onFalse") ? (edge.via === "onTrue" ? "yes" : "no") : null;
       const reasons = edge.reasons?.join(" / ");
-      const label = yesNo ? (reasons ? `${yesNo} · ${reasons}` : yesNo) : edge.label;
+      const label = yesNo ?? edge.label;
       const labelClass = edge.labelKind === "exit" ? "exit" : edge.via === "onTrue" ? "true" : edge.via === "onFalse" ? "false" : "plain";
-      const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : null;
+      const title = edge.kind === "exit" && !presenter ? exitTitle(edge, baseGraph) : reasons && label !== reasons ? `Reason: ${reasons}` : null;
       return {
         id: edge.id,
         type: "routed",

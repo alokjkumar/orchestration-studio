@@ -29,19 +29,43 @@ describe("mergeOutcomes", () => {
     expect(merged.nodes.filter((n) => n.nodeType !== "outcome")).toEqual(unmerged.nodes.filter((n) => n.nodeType !== "outcome"));
   });
 
-  it("keeps each incoming edge's own label and adds the reason it leads to", () => {
-    const into = (target: string) => merged.edges.filter((e) => e.target === target).map((e) => [e.source, e.label, e.underlying]);
+  it("keeps each incoming edge's own label alone and records the reason it leads to", () => {
+    const into = (target: string) => merged.edges.filter((e) => e.target === target).map((e) => [e.source, e.label, e.reasons, e.underlying]);
     expect(into(mergedOutcomeId("rejected"))).toEqual([
-      ["validate-order", "Invalid quantity · invalid_quantity", ["validate-order:rule-0:rejected-invalid-quantity"]],
-      ["route-stock", "Out of stock · out_of_stock", ["route-stock:case-1:rejected-out-of-stock"]],
-      ["check-available", "false · out_of_stock", ["check-available:onFalse:rejected-out-of-stock"]],
-      ["route-decline", "insufficient_funds · insufficient_funds", ["route-decline:case-0:rejected-insufficient-funds"]],
-      ["route-decline", "card_expired · card_expired", ["route-decline:case-1:rejected-card-expired"]],
+      ["validate-order", "Invalid quantity", ["invalid_quantity"], ["validate-order:rule-0:rejected-invalid-quantity"]],
+      ["route-stock", "Out of stock", ["out_of_stock"], ["route-stock:case-1:rejected-out-of-stock"]],
+      ["check-available", "false", ["out_of_stock"], ["check-available:onFalse:rejected-out-of-stock"]],
+      ["route-decline", "insufficient_funds", ["insufficient_funds"], ["route-decline:case-0:rejected-insufficient-funds"]],
+      ["route-decline", "card_expired", ["card_expired"], ["route-decline:case-1:rejected-card-expired"]],
     ]);
     // Every original edge is represented exactly once.
     const represented = merged.edges.flatMap((e) => e.underlying).sort();
     expect(represented).toEqual(graph.edges.map((e) => e.id).sort());
     expect(new Set(merged.edges.map((e) => e.id)).size).toBe(merged.edges.length);
+  });
+
+  it("labels an edge that has no label of its own with the reason it leads to", () => {
+    const raw = {
+      id: "unlabelled",
+      name: "Unlabelled",
+      components: [{ id: "svc", label: "Service" }],
+      operations: [],
+      input: { n: { type: "integer", label: "N", default: 1 } },
+      initialState: { seen: 0 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", next: "check" },
+        { id: "check", type: "decision", label: "N positive?", condition: { left: { ref: "input.n" }, op: "gt", right: { value: 0 } }, onTrue: "record", onFalse: "rejected-negative" },
+        { id: "record", type: "stateUpdate", label: "Record", set: { seen: { ref: "input.n" } }, next: "rejected-recorded" },
+        { id: "rejected-negative", type: "outcome", label: "Negative", result: "rejected", reason: { value: "negative" } },
+        { id: "rejected-recorded", type: "outcome", label: "Recorded", result: "rejected", reason: { value: "recorded" } },
+      ],
+    };
+    const g = mergeOutcomes(presentGraph(buildGraph(validated(raw)), [], new Set()));
+    const into = g.edges.filter((e) => e.target === mergedOutcomeId("rejected")).map((e) => [e.source, e.label, e.reasons]);
+    expect(into).toEqual([
+      ["check", "false", ["negative"]],
+      ["record", "recorded", ["recorded"]],
+    ]);
   });
 
   it("leaves a graph with one outcome per result unchanged", () => {

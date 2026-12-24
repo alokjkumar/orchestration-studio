@@ -65,7 +65,7 @@ export function mergeOutcomes(graph: PresentedGraph): PresentedGraph {
     });
   }
 
-  // Edges: re-target, adding the reason; edges that now coincide (a subprocess's exits to
+  // Edges: re-target, recording the reason; edges that now coincide (a subprocess's exits to
   // two outcomes with the same result) become one edge standing for both.
   const edges: PresentedEdge[] = [];
   const byId = new Map<string, PresentedEdge & { ownLabel: string | null }>();
@@ -107,10 +107,14 @@ export function mergeOutcomes(graph: PresentedGraph): PresentedGraph {
   return { ...graph, nodes, edges, ownerOf };
 }
 
-/** An edge's own label (branch or exit) followed by the reason(s) it leads to. */
+/**
+ * An edge's own label (branch or exit) when it has one: the merged terminal already lists
+ * every reason, so repeating them on each arrow only crowds the diagram. An unlabelled
+ * edge shows the reason(s) it leads to instead. The reasons stay on the edge (`reasons`).
+ */
 function withReasons(label: string | null, reasons: string[]): string | null {
-  if (reasons.length === 0) return label;
-  return label ? `${label} · ${reasons.join(" / ")}` : reasons.join(" / ");
+  if (label || reasons.length === 0) return label;
+  return reasons.join(" / ");
 }
 
 /** A literal reason as plain text ("insufficient_funds"); a reference stays as its path. */
